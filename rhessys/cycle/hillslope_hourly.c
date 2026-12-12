@@ -245,7 +245,7 @@ void		hillslope_hourly(
 				for (j = 0; j < hillslope[0].zones[i][0].num_patches; j++)
 				{
 					patch = hillslope[0].zones[i][0].patches[j];
-					if (patch[0].soil_defaults[0][0].ID == 42)
+					if ((patch[0].soil_defaults[0][0].ID == 42) || (patch[0].soil_defaults[0][0].soil_riparian > 0.0))
 					{
 						/* solutes: share s of what leaves the gw store this hour (gw_Qout_ratio x
 						   store, kg/m2 of hillslope), spread over the riparian area */

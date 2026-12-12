@@ -1269,6 +1269,7 @@ struct	soil_default
 	double  NO3_adsorption_rate;				/* kg /kg soil */
 	double  NH4_adsorption_rate;				/* kg /kg soil */
 	double  denitrif_proportion;				/* (DIM) 0-1 */
+	double	soil_riparian;				/* 1 = riparian patch: with -gwtoriparian, hillslope groundwater discharges into these patches' saturated zone (soil ID 42 is also riparian, as before) */
 	double  nitrif_proportion;				/* (DIM) 0-1, scales maximum nitrification rate */
 	double  nitrif_NH4_coef;				/* 1/ppm - NH4 dependence of nitrification, N_scalar = 1 - exp(-coef x NH4 ppm); half-saturation ln2/coef ppm (0.0105 default, ~66 ppm, agricultural soils) */
 	double	gw_DOM_recharge_frac;				/* (DIM) 0-1: groundwater recharge carries this fraction of the soil-water DOM concentration (0 = only surface DOM, the original behaviour) */
