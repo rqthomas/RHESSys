@@ -837,6 +837,7 @@ struct hillslope_default
         double  gw_loss_coeff;                                  /* percent/day */
         double  gw_loss_fast_coeff;                                     /* percent/day */
         double  gw_loss_fast_threshold;                                 /* m */
+        double  gw_riparian_share;      /* share of gw outflow to riparian patches with -gwtoriparian (0-1); < 0 = riparian area / hillslope area */
         };
 
 /*----------------------------------------------------------*/

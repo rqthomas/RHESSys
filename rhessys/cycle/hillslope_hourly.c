@@ -70,8 +70,8 @@ void		hillslope_hourly(
 	/*--------------------------------------------------------------*/
 	int	zone, i, j;
 	double	slow_store, fast_store;
-	double  hourly_gw_Qout;
 	double	gw_Qout_ratio;
+	double	rip_share, rip_depth;
 	struct patch_object *patch;
 	
 	/*--------------------------------------------------------------*/
@@ -209,45 +209,69 @@ void		hillslope_hourly(
 
 		gw_Qout_ratio = hillslope[0].gw.hourly_Qout/hillslope[0].gw.storage;
 
-		if (hillslope[0].riparian_area > ZERO){
-			// hourly_gw_Qout = hillslope[0].gw.hourly_Qout * hillslope[0].area / hillslope[0].riparian_area; // old version, revised below
-			hillslope[0].gw.hourly_Qout_riparian = hillslope[0].gw.hourly_Qout * hillslope[0].riparian_area / hillslope[0].area;
-			hillslope[0].gw.hourly_Qout -= hillslope[0].gw.hourly_Qout_riparian;
+		/*--------------------------------------------------------------*/
+		/* split the gw outflow (water and its NH4/NO3/DON/DOC) between	*/
+		/* the riparian patches and hillslope base flow:		*/
+		/*   riparian share s = hill default gw_riparian_share; when	*/
+		/*   unset (< 0), s = riparian area / hillslope area		*/
+		/*   s x outflow goes to the riparian patches, spread over the	*/
+		/*   riparian area (hillslope depth x area / riparian_area);	*/
+		/*   (1 - s) x outflow goes to base flow, as without		*/
+		/*   -gwtoriparian; with no riparian patches s = 0.		*/
+		/* s = 1 is the original form (all outflow to riparian soil);	*/
+		/* s = 0 is the same as running without -gwtoriparian.		*/
+		/*--------------------------------------------------------------*/
+		if (hillslope[0].riparian_area > ZERO) {
+			rip_share = hillslope[0].defaults[0][0].gw_riparian_share;
+			if (rip_share < 0.0)
+				rip_share = min(1.0, hillslope[0].riparian_area / hillslope[0].area);
 		}
-		else {
-			hillslope[0].hourly_streamflow_NO3 += hillslope[0].gw.hourly_NO3out;
-			hillslope[0].hourly_streamflow_NH4 += hillslope[0].gw.hourly_NH4out;
-			hillslope[0].hourly_streamflow_DON += hillslope[0].gw.hourly_DONout;
-			hillslope[0].hourly_streamflow_DOC += hillslope[0].gw.hourly_DOCout;
-			
-			hillslope[0].hourly_base_flow += hillslope[0].gw.hourly_Qout;
-			hillslope[0].gw.hourly_Qout_riparian = 0.0;
-		}
+		else
+			rip_share = 0.0;
 
-		for (i = 0; i < hillslope[0].num_zones; i++)
-		{
-			for (j = 0; j < hillslope[0].zones[i][0].num_patches; j++)
+		hillslope[0].gw.hourly_Qout_riparian = rip_share * hillslope[0].gw.hourly_Qout;
+
+		hillslope[0].hourly_streamflow_NO3 += (1.0 - rip_share) * hillslope[0].gw.hourly_NO3out;
+		hillslope[0].hourly_streamflow_NH4 += (1.0 - rip_share) * hillslope[0].gw.hourly_NH4out;
+		hillslope[0].hourly_streamflow_DON += (1.0 - rip_share) * hillslope[0].gw.hourly_DONout;
+		hillslope[0].hourly_streamflow_DOC += (1.0 - rip_share) * hillslope[0].gw.hourly_DOCout;
+		hillslope[0].hourly_base_flow += (1.0 - rip_share) * hillslope[0].gw.hourly_Qout;
+
+		if (rip_share > 0.0) {
+			/* depth over the riparian patches */
+			rip_depth = hillslope[0].gw.hourly_Qout_riparian * hillslope[0].area / hillslope[0].riparian_area;
+			for (i = 0; i < hillslope[0].num_zones; i++)
 			{
-				patch = hillslope[0].zones[i][0].patches[j];
-				if (patch[0].soil_defaults[0][0].ID == 42)
+				for (j = 0; j < hillslope[0].zones[i][0].num_patches; j++)
 				{
-					patch[0].sat_deficit -= hillslope[0].gw.hourly_Qout_riparian;
-					patch[0].soil_ns.sminn += hillslope[0].gw.hourly_Qout_riparian * gw_Qout_ratio * hillslope[0].gw.NH4;
-					patch[0].soil_ns.nitrate += hillslope[0].gw.hourly_Qout_riparian * gw_Qout_ratio * hillslope[0].gw.NO3;
-					patch[0].soil_ns.DON += hillslope[0].gw.hourly_Qout_riparian * gw_Qout_ratio * hillslope[0].gw.DON;
-					patch[0].soil_cs.DOC += hillslope[0].gw.hourly_Qout_riparian * gw_Qout_ratio * hillslope[0].gw.DOC;
+					patch = hillslope[0].zones[i][0].patches[j];
+					if (patch[0].soil_defaults[0][0].ID == 42)
+					{
+						/* solutes: share s of what leaves the gw store this hour (gw_Qout_ratio x
+						   store, kg/m2 of hillslope), spread over the riparian area */
+						patch[0].sat_deficit -= rip_depth;
+						patch[0].soil_ns.sminn += rip_share * gw_Qout_ratio * hillslope[0].gw.NH4 * hillslope[0].area / hillslope[0].riparian_area;
+						patch[0].soil_ns.nitrate += rip_share * gw_Qout_ratio * hillslope[0].gw.NO3 * hillslope[0].area / hillslope[0].riparian_area;
+						patch[0].soil_ns.DON += rip_share * gw_Qout_ratio * hillslope[0].gw.DON * hillslope[0].area / hillslope[0].riparian_area;
+						patch[0].soil_cs.DOC += rip_share * gw_Qout_ratio * hillslope[0].gw.DOC * hillslope[0].area / hillslope[0].riparian_area;
+					}
 				}
 			}
 		}
 
+		/* the whole outflow leaves the stores; the outflow outputs (gw.hourly_Qout, gw.Qout,
+		   gw.*out) then keep only the part that leaves to base flow and streamflow
+		   (hourly_Qout_riparian holds the riparian water) */
 		hillslope[0].gw.storage -= hillslope[0].gw.hourly_Qout;
-		if (hillslope[0].riparian_area > ZERO) {
-			hillslope[0].gw.storage -= hillslope[0].gw.hourly_Qout_riparian;
-		}
+		hillslope[0].gw.hourly_Qout -= hillslope[0].gw.hourly_Qout_riparian;
 		hillslope[0].gw.NH4 -= hillslope[0].gw.hourly_NH4out;
 		hillslope[0].gw.NO3 -= hillslope[0].gw.hourly_NO3out;
 		hillslope[0].gw.DON -= hillslope[0].gw.hourly_DONout;
 		hillslope[0].gw.DOC -= hillslope[0].gw.hourly_DOCout;
+		hillslope[0].gw.hourly_NH4out *= (1.0 - rip_share);
+		hillslope[0].gw.hourly_NO3out *= (1.0 - rip_share);
+		hillslope[0].gw.hourly_DONout *= (1.0 - rip_share);
+		hillslope[0].gw.hourly_DOCout *= (1.0 - rip_share);
 	      	hillslope[0].gw.NO3out += hillslope[0].gw.hourly_NO3out;
 		hillslope[0].gw.NH4out += hillslope[0].gw.hourly_NH4out;
 		hillslope[0].gw.DOCout += hillslope[0].gw.hourly_DOCout;
