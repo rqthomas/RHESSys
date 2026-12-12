@@ -285,6 +285,7 @@ void		patch_daily_F(
 		double,
 		double,
 		double,
+		double,
 		double);
 
 	int	update_denitrif(
@@ -293,6 +294,7 @@ void		patch_daily_F(
 		struct cdayflux_patch_struct *,
 		struct ndayflux_patch_struct *,
 		struct soil_class,
+		double,
 		double,
 		double);
 
@@ -2297,7 +2299,8 @@ void		patch_daily_F(
 			patch[0].Tsoil,
 			patch[0].soil_defaults[0][0].porosity_0,
 			0.25,
-			patch[0].soil_defaults[0][0].NO3_adsorption_rate,patch[0].theta_std) != 0){
+			patch[0].soil_defaults[0][0].nitrif_proportion,
+			patch[0].soil_defaults[0][0].nitrif_NH4_coef, patch[0].theta_std) != 0){
 			fprintf(stderr,"fATAL ERROR: in update_nitrific() ... Exiting\n");
 			exit(EXIT_FAILURE);
 		}
@@ -2325,7 +2328,8 @@ void		patch_daily_F(
 			&(patch[0].cdf),
 			&(patch[0].ndf),
 			patch[0].soil_defaults[0][0].soil_type,
-			patch[0].rootzone.S, patch[0].theta_std) != 0){
+			patch[0].rootzone.S, patch[0].theta_std,
+			patch[0].soil_defaults[0][0].denitrif_proportion) != 0){
 			fprintf(stderr,"fATAL ERROR: in update_denitrif() ... Exiting\n");
 			exit(EXIT_FAILURE);
 		}
