@@ -1001,6 +1001,7 @@ struct  zone_default
         double  lapse_rate;             /* Celcius degrees/m    */
         double  wet_lapse_rate;         /* Celcius degrees/m    */
         double  lapse_rate_precip_default;              /* k by m       */
+        double  radiation_slope_aspect;  /* 1 = scale supplied (flat-surface) Kdown_direct/diffuse by the zone's computed sloped/flat ratio (slope, aspect, horizons, sky view); 0 = use them unchanged on every zone (original) */
         double  lapse_rate_tmin;                /* Celcius degrees/m    */
         double  lapse_rate_tmax;                /* Celcius degrees/m    */
         double  lapse_rate_tavg;                /* Celcius degrees/m    */
