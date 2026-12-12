@@ -157,3 +157,41 @@ void compute_sediment_detachment(
     }
 
 } /* end compute_sediment_detachment */
+
+
+/*--------------------------------------------------------------*/
+/*  sediment_export_scale                                       */
+/*  Slope-dependent overland-flow transport capacity (soil def  */
+/*  sediment_transport_slope_exp = gamma > 0):                  */
+/*    Tc = sediment_transport_capacity_c * Qout^1.5             */
+/*         * sin(slope)^gamma * exp(-b * surface litter C)      */
+/*                                  (kg/m2 per routing step)    */
+/*  (stream-power form Tc = k q^b S^g, Prosser & Rustomji 2000; */
+/*  litter/mulch slows overland flow, b =                       */
+/*  sediment_transport_litter_b, so fire that consumes litter   */
+/*  raises Tc without fire-specific parameters).                */
+/*  Returns the factor (0-1) by which the requested export      */
+/*  flow_frac * surface_sediment must be scaled to stay within  */
+/*  Tc; what stays behind redeposits at the next detachment.    */
+/*  gamma <= 0 returns 1 (no slope-dependent cap).              */
+/*--------------------------------------------------------------*/
+double sediment_export_scale(
+    struct patch_object *patch,
+    double Qout,          /* overland flow leaving this step (m) */
+    double flow_frac)     /* requested fraction of surface_sediment */
+{
+    double gam = patch[0].soil_defaults[0][0].sediment_transport_slope_exp;
+    double want, Tc;
+    if ((gam <= 0.0) || (patch[0].surface_sediment <= 0.0) || (flow_frac <= 0.0))
+        return(1.0);
+    want = flow_frac * patch[0].surface_sediment;
+    Tc = patch[0].soil_defaults[0][0].sediment_transport_capacity_c
+        * pow(max(Qout, 0.0), 1.5) * pow(max(sin(patch[0].slope), 0.0), gam);
+    if (patch[0].soil_defaults[0][0].sediment_transport_litter_b > 0.0) {
+        double litrc = patch[0].litter_cs.litr1c + patch[0].litter_cs.litr2c
+                     + patch[0].litter_cs.litr3c + patch[0].litter_cs.litr4c;
+        Tc *= exp(-patch[0].soil_defaults[0][0].sediment_transport_litter_b * max(litrc, 0.0));
+    }
+    if (want <= Tc) return(1.0);
+    return(Tc / want);
+}

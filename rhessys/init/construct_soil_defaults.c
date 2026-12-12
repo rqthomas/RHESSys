@@ -305,6 +305,9 @@ struct soil_default *construct_soil_defaults(
 		default_object_list[i].splash_saturated_factor = getDoubleParam(&paramCnt, &paramPtr, "splash_saturated_factor", "%lf", 1.0, 1);
 		default_object_list[i].sediment_OC_mixing_mass = getDoubleParam(&paramCnt, &paramPtr, "sediment_OC_mixing_mass", "%lf", 0.0, 1);
 		default_object_list[i].sediment_OC_frac = getDoubleParam(&paramCnt, &paramPtr, "sediment_OC_frac", "%lf", 0.0, 1);
+		default_object_list[i].sediment_transport_capacity_c = getDoubleParam(&paramCnt, &paramPtr, "sediment_transport_capacity_c", "%lf", 0.0, 1);
+		default_object_list[i].sediment_transport_slope_exp = getDoubleParam(&paramCnt, &paramPtr, "sediment_transport_slope_exp", "%lf", 0.0, 1);
+		default_object_list[i].sediment_transport_litter_b = getDoubleParam(&paramCnt, &paramPtr, "sediment_transport_litter_b", "%lf", 0.0, 1);
 
 		/*		Close the ith default file.								*/
 		/*--------------------------------------------------------------*/

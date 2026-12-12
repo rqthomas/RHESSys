@@ -1270,6 +1270,9 @@ struct	soil_default
 	double  NO3_adsorption_rate;				/* kg /kg soil */
 	double  NH4_adsorption_rate;				/* kg /kg soil */
 	double  denitrif_proportion;				/* (DIM) 0-1 */
+	double  sediment_transport_capacity_c;  /* overland-flow transport coefficient: Tc = c * Qout^1.5 (* sin(slope)^gamma) kg/m2 per routing step */
+	double	sediment_transport_slope_exp;	/* gamma: overland-flow transport capacity Tc = c * Qout^1.5 * sin(slope)^gamma on every patch (0 = off: cap on stream patches only, no slope) */
+	double	sediment_transport_litter_b;	/* m2/kgC: litter (mulch) reduces transport capacity, x exp(-b * surface litter C); fire that consumes litter raises it */
 	double  soil_erodibility_K;             /* USLE K-factor (kg h / MJ mm); 0 = no erosion */
 	double  cover_canopy_k;                 /* canopy cover in the erosion C factor: cover = 1 - exp(-k * LAI) (default 0.5) */
 	double	cover_litter_a;				/* m2/kgC: litter cover term in the erosion C factor, exp(-a * litter C) (0 = off) */
