@@ -529,6 +529,9 @@ struct canopy_strata_object *construct_canopy_strata(
 	/*--------------------------------------------------------------*/
 	/*	initializae turnovers and litterfall 			*/
 	/*--------------------------------------------------------------*/
+	canopy_strata[0].epv.day_livestem_turnover = 0.0;
+	canopy_strata[0].epv.day_livecroot_turnover = 0.0;
+	canopy_strata[0].epv.day_deadleaf_turnover = 0.0;
 	if (compute_annual_turnover(canopy_strata[0].defaults[0][0].epc,
 		&(canopy_strata[0].epv),
 		&(canopy_strata[0].cs)) ){
