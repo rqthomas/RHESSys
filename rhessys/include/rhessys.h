@@ -2368,6 +2368,11 @@ struct  command_line_object
         int             routing_flag;
         int             surface_routing_flag;
         int             stream_routing_flag;
+        int             spinmode_flag;         /* -spinmode <ndep_mult> <years>: accelerated spin-up period */
+        int             spin_active;           /* 1 while the spin-up period lasts (set daily in execute_tec) */
+        double          spin_ndep_mult;        /* N deposition multiplier during the spin-up period */
+        double          spin_years;            /* length of the spin-up period from the run start (years) */
+        long            spin_end_julday;       /* julian day the spin-up period ends (0 = not yet computed) */
         int             gwtoriparian_flag;
         int             reservoir_operation_flag;
         int             ddn_routing_flag;
