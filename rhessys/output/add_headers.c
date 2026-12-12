@@ -673,6 +673,10 @@ void add_headers(struct world_output_file_object *world_output_files,
 				"T_mean", "T_lat", "T_up", "T_gw", "T_sub", "shade", "pai_rip",
 				"H_sw", "H_lw", "H_evap", "H_sens",
 				"Q_lat_gw", "Q_lat_sub");
+		if ((command_line[0].stream_bgc_flag == 1) && (command_line[0].stream_bgc != NULL) && (command_line[0].stream_bgc->alg_Pmax > 0.0))
+			fprintf(outfile, " %s %s %s %s %s %s %s %s %s %s %s",
+				"alg_C", "alg_N", "alg_GPP", "alg_N_uptake", "alg_resp", "alg_death_C", "alg_scour_C",
+				"alg_PAR", "alg_fL", "alg_fN", "light_surf");
 		fprintf(outfile, "\n");
 	}	
 	return;

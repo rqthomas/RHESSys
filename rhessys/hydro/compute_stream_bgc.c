@@ -54,6 +54,12 @@
 /*	fT = theta^(Tstream - 20); Tstream is the reach water	*/
 /*	temperature from the caller (-strtemp T_mean, else	*/
 /*	max(2.99 + 0.72 Tair, 0)).				*/
+/*	Benthic algae (2026-12-07; off unless stream_alg_Pmax > 0):	*/
+/*	biomass alg_C/alg_N on the bed (state); light-, DIN- and	*/
+/*	space-limited photosynthesis under the riparian shade of	*/
+/*	-strtemp (light_surf) assimilates NH4 then NO3 (step 5);	*/
+/*	scour, death (to the streambed store) and basal respiration	*/
+/*	(N to NH4) act on the start-of-day biomass (step 1b).		*/
 /*								*/
 /*--------------------------------------------------------------*/
 #include <stdio.h>
@@ -187,6 +193,29 @@ void compute_stream_bgc(struct stream_network_object *reach,
 	entC = fexp * reach->benthic_POC;  entN = fexp * reach->benthic_PON;
 	reach->benthic_POC -= entC;  reach->benthic_PON -= entN;
 
+	/* 1b. benthic algae (stream_alg_Pmax > 0): losses of the start-of-day biomass - scour
+	   e_max_alg (Q/Q_bf)^export_p to suspended POC/PON (joins the entrained load), death to the
+	   streambed store, basal respiration (C to CO2, N to NH4); shares scaled to <= 1 */
+	reach->alg_GPP = reach->alg_N_uptake = reach->alg_resp = 0.0;
+	reach->alg_death_C = reach->alg_scour_C = 0.0;
+	reach->alg_PAR = reach->alg_fL = reach->alg_fN = 0.0;
+	if ((p->alg_Pmax > 0.0) && (reach->alg_C > 0.0)) {
+		double fTa = pow(p->alg_theta, Tstream - 20.0);
+		double fsc = p->alg_e_max * pow(rr, p->export_p), fde = p->alg_k_death * fTa, fre = p->alg_k_resp * fTa;
+		double ftot = fsc + fde + fre, cn, scC, deC, reC;
+		if (ftot > 1.0) { fsc /= ftot;  fde /= ftot;  fre /= ftot; }
+		cn = reach->alg_N / reach->alg_C;          /* kgN/kgC */
+		scC = fsc * reach->alg_C;  deC = fde * reach->alg_C;  reC = fre * reach->alg_C;
+		reach->alg_C -= scC + deC + reC;
+		reach->alg_N -= cn * (scC + deC + reC);
+		if (reach->alg_C < 0.0) reach->alg_C = 0.0;
+		if (reach->alg_N < 0.0) reach->alg_N = 0.0;
+		entC += scC;  entN += cn * scC;
+		reach->benthic_POC += deC;  reach->benthic_PON += cn * deC;
+		reach->wc_NH4 += cn * reC;
+		reach->alg_scour_C = scC;  reach->alg_death_C = deC;  reach->alg_resp = reC;
+	}
+
 	/* 2. water-column stores: inflow, outflow and first-order processes */
 	outPOC = store_step(&(reach->wc_POC), POC_in + entC, r, kdep, &depC);
 	outPON = store_step(&(reach->wc_PON), PON_in + entN, r, kdep, &depN);
@@ -273,6 +302,41 @@ void compute_stream_bgc(struct stream_network_object *reach,
 	reach->benthic_POC += p->CUE * micC;   /* attached microbial biomass */
 	reach->benthic_PON += p->CUE * micC / p->CN_mic;   /* = micN + immob - mineral */
 	reach->Bed_mic_C = micC;
+
+	/* 5. benthic algae growth (stream_alg_Pmax > 0): gross photosynthesis per m2 of wetted bed
+	     P = Pmax fTa tanh(PAR/Ik) DIN/(DIN + K_N) (1 - B/Bmax)   (zero-order growth with space
+	   limitation, as QUAL2K bottom algae; Chapra et al.), PAR at the bed = 0.45 x 4.57 mol/MJ x
+	   (1 - 0.06 albedo) x shortwave below the riparian canopy (-strtemp light_surf) x exp(-ke depth),
+	   DIN = today's outflow NH4 + NO3 concentration (after the microbes). A share rg is respired;
+	   the rest becomes biomass at C:N alg_CN, assimilating NH4 then NO3 from the reach water
+	   (at most what is there - then photosynthesis is scaled down). */
+	if ((p->alg_Pmax > 0.0) && (A_bed > 0.0)) {
+		double fTa = pow(p->alg_theta, Tstream - 20.0), depth, par, fL, fNa, c, B, fB, gpp, grow, needN, avail;
+		depth = (V > STREAM_TINY) ? V / A_bed : 0.0;
+		par = ((p->alg_fixed_shade >= 0.0) ? (1.0 - p->alg_fixed_shade) * reach->Kdown_open : reach->light_surf)
+			/ 1000.0 * (1.0 - 0.06) * 0.45 * 4.57 * exp(-p->alg_ke * depth);
+		fL = tanh(par / p->alg_Ik);
+		if (Q > STREAM_TINY) c = (outNH4 + outNO3) / Q * 1000.0;          /* kg/m3 -> mg/L */
+		else if (V > STREAM_TINY) c = (reach->wc_NH4 + reach->wc_NO3) / V * 1000.0;
+		else c = 0.0;
+		fNa = (c + p->alg_K_N > 0.0) ? c / (c + p->alg_K_N) : 0.0;
+		B = reach->alg_C * 1000.0 / A_bed;                                  /* g C/m2 */
+		fB = 1.0 - B / p->alg_Bmax;
+		if (fB < 0.0) fB = 0.0;
+		gpp = p->alg_Pmax * fTa * fL * fNa * fB * A_bed / 1000.0;          /* kg C/day */
+		grow = (1.0 - p->alg_rg) * gpp;
+		needN = grow / p->alg_CN;
+		avail = outNH4 + reach->wc_NH4 + outNO3 + reach->wc_NO3;
+		if (needN > avail) {
+			double f = (needN > 0.0) ? avail / needN : 0.0;
+			gpp *= f;  grow *= f;  needN = avail;
+		}
+		if (needN > 0.0) take_N(reach, &outNH4, &outNO3, needN);
+		reach->alg_C += grow;  reach->alg_N += needN;
+		reach->alg_GPP = gpp;  reach->alg_N_uptake = needN;
+		reach->alg_resp += p->alg_rg * gpp;
+		reach->alg_PAR = par;  reach->alg_fL = fL;  reach->alg_fN = fNa;
+	}
 
 	/* outlet loads and diagnostics */
 	reach->NO3_out = outNO3;  reach->NH4_out = outNH4;

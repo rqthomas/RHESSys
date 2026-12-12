@@ -32,6 +32,26 @@
 !          basal area of the eligible trees, m2/ha) and if_dbh_max (their mean dbh
 !          must be below it, cm); '<event>_if' names are accepted as aliases.
 ! Several events on one site and day combine (removal fractions compound).
+! Removal events (harvest / thinning / control) also take (user 2026-11-29, "add the slash-only respiration
+! and resprouting"):
+!   resprout=[share by PFT], resprout_mode, resprout_dbh -- as rx_fire: that share of the stems the event
+!       kills come back as sprouts in the youngest FATES patch (the cut area), see rx_resprout
+!   resprout_stems=n (or [n by PFT], default 1; also rx_fire) -- sprouts per sprouting stump (clump); the
+!       clump shares the stump's root C (2026-11-30)
+!   resprout_reserve=f, resprout_tau=yr -- stump root reserve: f of the killed stems' belowground C (fine
+!       root, storage, belowground sapwood and structure; sprouting PFTs only) is taken from the cut patch's
+!       coarse- and fine-root litter (N at the PFT's fine-root N:C, at most what the litter holds) into a
+!       site reserve, released to the storage of that PFT's young leaf-on cohorts at 1/(tau x 180) per
+!       leaf-on day (tau in growing seasons), see rsv_take / rsv_release
+!   stump_roots=f, stump_root_tau=yr -- living stump roots (2026-12-08): f x rs_frac of the killed stems'
+!       fine-root C (and the litter N with it) leaves the cut patch's fine-root litter for a host-side
+!       stump-root pool per PFT. The pool bids for soil mineral N with the plants (FATES root-capacity rate,
+!       C x (vmax_nh4 + vmax_no3), added to the site's claim); its share of the N RHESSys grants goes to the
+!       storage of that PFT's young leaf-on cohorts (held while none is leaf-on). The roots die at 1/tau per
+!       year (default the PFT's fine-root longevity) back into the cut patch's fine-root litter. Not FATES
+!       tissue, so TrimFineRoot does not see it. See sr_take / sr_daily / mgmt_sr_divert / mgmt_sr_claim
+!   slash_resp=f -- the CWD the event adds to the site is tracked; the host respires f of the slash share
+!       of each day's CWD fragmentation C before it enters RHESSys litter (N unchanged), see mgmt_slash
 !===============================================================================
 module rhessys_fates_mgmt
 
@@ -64,7 +84,8 @@ module rhessys_fates_mgmt
    implicit none
    private
 
-   public :: mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_is_on, mgmt_summary
+   public :: mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_is_on, mgmt_summary, mgmt_slash, mgmt_rsv
+   public :: mgmt_sroot, mgmt_sr_divert, mgmt_sr_claim
 
    integer, parameter :: op_harvest = 1, op_thin_prop = 2, op_thin_low = 3, &
                          op_understory = 4, op_plant = 5, op_thin_prob = 6, op_thin_row = 7, &
@@ -109,9 +130,18 @@ module rhessys_fates_mgmt
       real(r8) :: rx_fi = 100.0_r8, rx_tau = 1.0_r8, rx_fuel = 0.8_r8, rx_area = 0.9_r8
       real(r8) :: rs_frac(maxpft_mg) = 0.0_r8
       real(r8) :: rs_dbh(maxpft_mg) = 1.0_r8
+      ! sprouts per sprouting stump by PFT (resprout_stems; default 1). The clump shares the stump's root C:
+      ! fixed mode caps the total by the root litter as before; root mode sizes each sprout from root C / n
+      real(r8) :: rs_nst(maxpft_mg) = 1.0_r8
       ! resprout_mode=root: each killed stem's root system (fine root + storage + coarse root C) comes
       ! back as one sprout of that C (rs_frac of killed stems; rs_dbh not used), see rx_resprout
       logical  :: rs_root = .false.
+      ! removal events: stump root reserve share and release time (growing seasons); slash respiration share
+      real(r8) :: rs_reserve = 0.0_r8, rs_tau = 2.0_r8
+      ! stump_roots=f, stump_root_tau=yr (2026-12-08): living stump-root pool share of the killed fine roots
+      ! (0 = off) and its lifetime (years; <= 0: the PFT's fine-root longevity)
+      real(r8) :: sr_frac = 0.0_r8, sr_tau = 0.0_r8
+      real(r8) :: slash_resp = 0.0_r8
       logical  :: pfts_given = .false.
       character(len=200) :: text = ''
    end type mg_event_t
@@ -152,6 +182,24 @@ module rhessys_fates_mgmt
    real(r8), parameter :: rk_dlo = 0.1_r8, rk_dhi = 200.0_r8
    real(r8), allocatable, save :: rk_n(:,:,:), rk_c(:,:,:), rk_d(:,:,:)
    real(r8), save :: tot_rs_dsum = 0.0_r8
+   ! removal-event resprouting: killed belowground C per PFT today (kg per site); stump root reserve by
+   ! PFT and site (kg per site: C, N; release time in growing seasons; years since the cut)
+   real(r8), allocatable, save :: rx_bgc(:,:)
+   real(r8), allocatable, save :: rx_fnrt(:,:)          ! killed fine-root C per PFT today (kg per site)
+   ! stump_roots: living stump fine roots per PFT and site (kg per site: C, N; death rate 1/day; years since
+   ! the cut), N won from the soil waiting for leaf-on sprouts (kg per site), the site's stump-root claim and
+   ! the whole plant claim sent to RHESSys (gN/m2/day, end of the FATES day); per-site today's fluxes
+   ! (kg/m2: C in, N in, N won, N to sprouts, C died, N died) and their run sums (written serially)
+   real(r8), allocatable, save :: sr_c(:,:), sr_n(:,:), sr_k(:,:), sr_age(:,:), sr_buf(:,:), sr_dem(:), sr_ncap(:)
+   real(r8), allocatable, save :: sr_d(:,:), sr_tot(:,:)
+   logical,  save :: sr_used = .false.
+   real(r8), allocatable, save :: rsv_c(:,:), rsv_n(:,:), rsv_tau(:,:), rsv_age(:,:)
+   real(r8), save :: tot_rsv_in = 0.0_r8, tot_rsv_out = 0.0_r8, tot_rsv_nin = 0.0_r8
+   ! slash_resp: site CWD C before today's removals (kg per site), share, CWD added today (kg/m2, read
+   ! and reset by the host through mgmt_slash)
+   real(r8), allocatable, save :: sl_cwd0(:), sl_f(:), sl_new(:)
+   logical,  allocatable, save :: sl_on(:)
+   real(r8), save :: tot_slash = 0.0_r8
 
    ! per-site selection for the hook: cohort address -> logging rates (threadprivate:
    ! one site is processed start-to-end by one thread)
@@ -195,6 +243,16 @@ subroutine mgmt_init(file, nsites, pid, zid, hid, log_unit, diagfile)
    rx_kill = 0.0_r8; rx_ev = 0; rx_rootc = 0.0_r8
    allocate(rk_n(maxpft_mg, rk_nbin, nsites), rk_c(maxpft_mg, rk_nbin, nsites), rk_d(maxpft_mg, rk_nbin, nsites))
    rk_n = 0.0_r8; rk_c = 0.0_r8; rk_d = 0.0_r8
+   allocate(rx_bgc(maxpft_mg, nsites)); rx_bgc = 0.0_r8
+   allocate(rx_fnrt(maxpft_mg, nsites)); rx_fnrt = 0.0_r8
+   allocate(rsv_c(maxpft_mg, nsites), rsv_n(maxpft_mg, nsites), rsv_tau(maxpft_mg, nsites), rsv_age(maxpft_mg, nsites))
+   rsv_c = 0.0_r8; rsv_n = 0.0_r8; rsv_tau = 2.0_r8; rsv_age = 0.0_r8
+   allocate(sr_c(maxpft_mg, nsites), sr_n(maxpft_mg, nsites), sr_k(maxpft_mg, nsites), sr_age(maxpft_mg, nsites), &
+            sr_buf(maxpft_mg, nsites), sr_dem(nsites), sr_ncap(nsites), sr_d(6, nsites), sr_tot(6, nsites))
+   sr_c = 0.0_r8; sr_n = 0.0_r8; sr_k = 0.0_r8; sr_age = 0.0_r8; sr_buf = 0.0_r8; sr_dem = 0.0_r8; sr_ncap = 0.0_r8
+   sr_d = 0.0_r8; sr_tot = 0.0_r8
+   allocate(sl_cwd0(nsites), sl_f(nsites), sl_new(nsites), sl_on(nsites))
+   sl_cwd0 = 0.0_r8; sl_f = 0.0_r8; sl_new = 0.0_r8; sl_on = .false.
    d_on = .false.
    diag_file = diagfile
    if (len_trim(file) == 0) return
@@ -248,9 +306,10 @@ subroutine mgmt_pre(site, s, tec_kind, tec_thin)
    integer,  intent(in) :: s, tec_kind
    real(r8), intent(in) :: tec_thin(2)
    type(mg_event_t) :: tev
-   integer :: n, ft
+   integer :: n, ft, ns0
    logical :: any_rem, any_ev
    real(r8) :: cu
+   real(r8) :: sel0(maxsel)
 
    nsel = 0
    sel_agb = .false.
@@ -262,6 +321,7 @@ subroutine mgmt_pre(site, s, tec_kind, tec_thin)
    d_ops(s) = ''
    rx_kill(:, s) = 0.0_r8; rx_ev(s) = 0; rx_rootc(:, s) = 0.0_r8
    rk_n(:, :, s) = 0.0_r8; rk_c(:, :, s) = 0.0_r8; rk_d(:, :, s) = 0.0_r8
+   rx_bgc(:, s) = 0.0_r8; rx_fnrt(:, s) = 0.0_r8; sl_on(s) = .false.
 
    ! Phase 6 TEC partial removal -> thin_proportional per leaf habit
    if (tec_kind == 3) then
@@ -311,7 +371,16 @@ subroutine mgmt_pre(site, s, tec_kind, tec_thin)
          end if
          any_rem = .true.
          if (ev(n)%under_damage >= 0.0_r8) cu = max(cu, ev(n)%under_damage)
+         ns0 = nsel; sel0(1:nsel) = sel_dir(1:nsel) + sel_col(1:nsel)
          call select_removal(site, ev(n))
+         if (any(ev(n)%rs_frac > 0.0_r8)) then           ! stems this event kills -> resprouting
+            call record_removal(s, ev(n), ns0, sel0)
+            rx_ev(s) = n
+         end if
+         if (ev(n)%slash_resp > 0.0_r8) then
+            if (.not. sl_on(s)) sl_cwd0(s) = site_cwd_c(site)
+            sl_on(s) = .true.; sl_f(s) = ev(n)%slash_resp
+         end if
       end do
    end if
 
@@ -339,6 +408,8 @@ subroutine mgmt_post(site, s, bc_in)
    host_agb_harvest = .false.
    sel_agb = .false.
    nsel = 0
+   call rsv_release(site, s)                            ! stump root reserves, every day
+   call sr_daily(site, s)                               ! living stump roots, every day
    if (.not. d_on(s)) return
    d_prod_c(s) = sum(site%mass_balance(1)%wood_product_harvest(:)) * area_inv
    d_prod_n(s) = 0.0_r8
@@ -351,7 +422,16 @@ subroutine mgmt_post(site, s, bc_in)
          if (.not. event_today(ev(n), s)) cycle
          call plant(site, s, bc_in, ev(n))
       end do
-      if (rx_ev(s) > 0) call rx_resprout(site, s, bc_in, ev(rx_ev(s)))
+      if (rx_ev(s) > 0) then
+         call rx_resprout(site, s, bc_in, ev(rx_ev(s)))
+         if (ev(rx_ev(s))%sr_frac > 0.0_r8) call sr_take(site, s, ev(rx_ev(s)))
+         if (ev(rx_ev(s))%rs_reserve > 0.0_r8) call rsv_take(site, s, ev(rx_ev(s)))
+      end if
+   end if
+   if (sl_on(s)) then                                    ! slash the removals added to the site's CWD
+      sl_new(s) = sl_new(s) + max(0.0_r8, site_cwd_c(site) - sl_cwd0(s)) * area_inv
+      tot_slash = tot_slash + max(0.0_r8, site_cwd_c(site) - sl_cwd0(s)) * area_inv
+      sl_on(s) = .false.
    end if
 end subroutine mgmt_post
 
@@ -371,8 +451,8 @@ subroutine rx_fire_apply(site, s, e)
    type(mg_event_t), intent(in) :: e
    type(fates_patch_type),  pointer :: cp
    type(fates_cohort_type), pointer :: c
-   integer  :: ft, ib
-   real(r8) :: sh, cd, nk, cbg
+   integer  :: ft
+   real(r8) :: sh, cd
    cp => site%oldest_patch
    do while (associated(cp))
       cp%fire = 1
@@ -394,22 +474,7 @@ subroutine rx_fire_apply(site, s, e)
             c%cambial_mort = CambialMortality(EDPftvarcon_inst%bark_scaler(ft), c%dbh, e%rx_tau)
             c%crownfire_mort = CrownFireMortality(EDPftvarcon_inst%crown_kill(ft), c%fraction_crown_burned)
             c%fire_mort = TotalFireMortality(c%crownfire_mort, c%cambial_mort)
-            if (ft <= maxpft_mg) then
-               rx_kill(ft, s) = rx_kill(ft, s) + c%n * cp%frac_burnt * c%fire_mort
-               rx_rootc(ft, s) = rx_rootc(ft, s) + c%n * cp%frac_burnt * c%fire_mort * &
-                    (c%prt%GetState(fnrt_organ, carbon12_element) + c%prt%GetState(store_organ, carbon12_element))
-               if (e%rs_root .and. e%rs_frac(ft) > 0.0_r8) then
-                  nk = c%n * cp%frac_burnt * c%fire_mort
-                  cbg = c%prt%GetState(fnrt_organ, carbon12_element) + c%prt%GetState(store_organ, carbon12_element) + &
-                       (1.0_r8 - prt_params%allom_agb_frac(ft)) * (c%prt%GetState(sapw_organ, carbon12_element) + &
-                       c%prt%GetState(struct_organ, carbon12_element))
-                  ib = 1 + int(real(rk_nbin, r8) * log(max(c%dbh, rk_dlo) / rk_dlo) / log(rk_dhi / rk_dlo))
-                  ib = max(1, min(rk_nbin, ib))
-                  rk_n(ft, ib, s) = rk_n(ft, ib, s) + nk
-                  rk_c(ft, ib, s) = rk_c(ft, ib, s) + nk * cbg
-                  rk_d(ft, ib, s) = rk_d(ft, ib, s) + nk * c%dbh
-               end if
-            end if
+            if (ft <= maxpft_mg) call record_kill(c, c%n * cp%frac_burnt * c%fire_mort, e, s)
          end if
          c => c%shorter
       end do
@@ -468,7 +533,7 @@ subroutine rx_resprout(site, s, bc_in, e)
          cmin = sprout_c(dmin, ft, l2fr)
          do ib = 1, rk_nbin
             if (rk_n(ft, ib, s) <= 0.0_r8) cycle
-            cper = rk_c(ft, ib, s) / rk_n(ft, ib, s)               ! belowground C per killed plant
+            cper = rk_c(ft, ib, s) / (rk_n(ft, ib, s) * e%rs_nst(ft))   ! belowground C per sprout of the clump
             dkill = rk_d(ft, ib, s) / rk_n(ft, ib, s)
             tev%density = 0.0_r8
             if (cper >= cmin .and. dkill > dmin) then
@@ -486,10 +551,10 @@ subroutine rx_resprout(site, s, bc_in, e)
                   end do
                end if
                tev%p_dbh = dlo
-               tev%density(ft) = e%rs_frac(ft) * rk_n(ft, ib, s)
+               tev%density(ft) = e%rs_frac(ft) * rk_n(ft, ib, s) * e%rs_nst(ft)
             else
                tev%p_dbh = dmin
-               tev%density(ft) = e%rs_frac(ft) * rk_n(ft, ib, s) * min(1.0_r8, cper / cmin)
+               tev%density(ft) = e%rs_frac(ft) * rk_n(ft, ib, s) * e%rs_nst(ft) * min(1.0_r8, cper / cmin)
             end if
             if (tev%density(ft) <= 0.0_r8) cycle
             call rs_plant(site, s, bc_in, tev, young, ft, .true.)
@@ -498,7 +563,7 @@ subroutine rx_resprout(site, s, bc_in, e)
          ! C of one sprout at rs_dbh(ft) (full leaf; as plant() builds it)
          cplant = sprout_c(e%rs_dbh(ft), ft, l2fr)
          tev%density = 0.0_r8
-         tev%density(ft) = e%rs_frac(ft) * rx_kill(ft, s)              ! plants per 1-ha FATES site = stems/ha
+         tev%density(ft) = e%rs_frac(ft) * rx_kill(ft, s) * e%rs_nst(ft)   ! plants per 1-ha FATES site = stems/ha
          if (cplant > 0.0_r8) tev%density(ft) = min(tev%density(ft), e%rs_frac(ft) * rx_rootc(ft, s) / cplant)
          if (tev%density(ft) <= 0.0_r8) cycle
          tev%p_dbh = e%rs_dbh(ft)
@@ -562,8 +627,476 @@ end subroutine rs_plant
 !-------------------------------------------------------------------------------
 ! Serial, after all sites: append today's managed sites to <prefix>_fates_mgmt.csv
 !-------------------------------------------------------------------------------
+!-------------------------------------------------------------------------------
+! Record nk killed plants of cohort c (plants per FATES site) for resprouting: stems and fine-root +
+! storage C per PFT (rx_kill, rx_rootc), belowground C per PFT (rx_bgc: fine root + storage +
+! (1 - agb_frac) x (sapwood + structure)), and for resprout_mode=root the log-dbh bins (rk_*)
+!-------------------------------------------------------------------------------
+subroutine record_kill(c, nk, e, s)
+   type(fates_cohort_type), pointer, intent(in) :: c
+   real(r8),         intent(in) :: nk
+   type(mg_event_t), intent(in) :: e
+   integer,          intent(in) :: s
+   integer  :: ft, ib
+   real(r8) :: cbg
+   ft = c%pft
+   if (ft > maxpft_mg .or. nk <= 0.0_r8) return
+   if (prt_params%woody(ft) /= itrue) return
+   rx_kill(ft, s) = rx_kill(ft, s) + nk
+   rx_rootc(ft, s) = rx_rootc(ft, s) + nk * &
+        (c%prt%GetState(fnrt_organ, carbon12_element) + c%prt%GetState(store_organ, carbon12_element))
+   cbg = c%prt%GetState(fnrt_organ, carbon12_element) + c%prt%GetState(store_organ, carbon12_element) + &
+        (1.0_r8 - prt_params%allom_agb_frac(ft)) * (c%prt%GetState(sapw_organ, carbon12_element) + &
+        c%prt%GetState(struct_organ, carbon12_element))
+   rx_bgc(ft, s) = rx_bgc(ft, s) + nk * cbg
+   rx_fnrt(ft, s) = rx_fnrt(ft, s) + nk * c%prt%GetState(fnrt_organ, carbon12_element)
+   if (e%rs_root .and. e%rs_frac(ft) > 0.0_r8) then
+      ib = 1 + int(real(rk_nbin, r8) * log(max(c%dbh, rk_dlo) / rk_dlo) / log(rk_dhi / rk_dlo))
+      ib = max(1, min(rk_nbin, ib))
+      rk_n(ft, ib, s) = rk_n(ft, ib, s) + nk
+      rk_c(ft, ib, s) = rk_c(ft, ib, s) + nk * cbg
+      rk_d(ft, ib, s) = rk_d(ft, ib, s) + nk * c%dbh
+   end if
+end subroutine record_kill
+
+! stems a removal event just selected (selection entries' removal share minus what earlier events of
+! the day had already selected, sel0 for the first ns0 entries) -> record_kill
+subroutine record_removal(s, e, ns0, sel0)
+   integer,          intent(in) :: s, ns0
+   type(mg_event_t), intent(in) :: e
+   real(r8),         intent(in) :: sel0(:)
+   type(fates_cohort_type), pointer :: c
+   real(r8) :: inc
+   integer  :: k
+   do k = 1, nsel
+      inc = sel_dir(k) + sel_col(k)
+      if (k <= ns0) inc = inc - sel0(k)
+      if (inc <= 0.0_r8) cycle
+      call c_f_pointer(sel_ptr(k), c)
+      call record_kill(c, c%n * inc, e, s)
+   end do
+end subroutine record_removal
+
+! site CWD C (above + below ground, all FATES patches; kg per site)
+real(r8) function site_cwd_c(site)
+   type(ed_site_type), intent(in), target :: site
+   type(fates_patch_type), pointer :: cp
+   integer :: el
+   site_cwd_c = 0.0_r8
+   do el = 1, num_elements
+      if (element_list(el) /= carbon12_element) cycle
+      cp => site%oldest_patch
+      do while (associated(cp))
+         site_cwd_c = site_cwd_c + (sum(cp%litter(el)%ag_cwd(:)) + sum(cp%litter(el)%bg_cwd(:, :))) * cp%area
+         cp => cp%younger
+      end do
+   end do
+end function site_cwd_c
+
+!-------------------------------------------------------------------------------
+! stump_roots (2026-12-08; user: "Build and test" the host-side stump roots): after rx_resprout on a
+! removal day, want = sr_frac x rs_frac x the killed stems' fine-root C of each sprouting PFT; that share q
+! of the cut (youngest) patch's fine-root litter C and N leaves FATES (flux_generic_out) for the living
+! stump-root pool of that PFT (P, if any, stays in the litter). Death rate 1/(tau x 365) per day, tau =
+! stump_root_tau or the PFT's fine-root longevity (root_long).
+!-------------------------------------------------------------------------------
+subroutine sr_take(site, s, e)
+   type(ed_site_type), intent(inout), target :: site
+   integer,          intent(in) :: s
+   type(mg_event_t), intent(in) :: e
+   type(fates_patch_type), pointer :: young
+   real(r8) :: want, avail, q, got, tau
+   integer  :: ft, el
+   young => sr_patch(site, -1.0_r8)
+   if (.not. associated(young)) return
+   do ft = 1, min(numpft, maxpft_mg)
+      if (e%rs_frac(ft) <= 0.0_r8 .or. rx_fnrt(ft, s) <= 0.0_r8) cycle
+      want = e%sr_frac * e%rs_frac(ft) * rx_fnrt(ft, s)
+      q = 0.0_r8
+      do el = 1, num_elements
+         if (element_list(el) /= carbon12_element) cycle
+         avail = sum(young%litter(el)%root_fines(:, :)) * young%area
+         if (avail > 0.0_r8) q = min(1.0_r8, want / avail)
+      end do
+      if (q <= 0.0_r8) cycle
+      do el = 1, num_elements
+         if (element_list(el) /= carbon12_element .and. element_list(el) /= nitrogen_element) cycle
+         got = q * sum(young%litter(el)%root_fines(:, :)) * young%area
+         young%litter(el)%root_fines(:, :) = young%litter(el)%root_fines(:, :) * (1.0_r8 - q)
+         site%mass_balance(el)%flux_generic_out = site%mass_balance(el)%flux_generic_out + got
+         if (element_list(el) == carbon12_element) then
+            sr_c(ft, s) = sr_c(ft, s) + got
+            sr_d(1, s) = sr_d(1, s) + got * area_inv
+         else
+            sr_n(ft, s) = sr_n(ft, s) + got
+            sr_d(2, s) = sr_d(2, s) + got * area_inv
+         end if
+      end do
+      tau = e%sr_tau
+      if (tau <= 0.0_r8) tau = prt_params%root_long(ft)
+      sr_k(ft, s) = 1.0_r8 / (max(tau, 0.05_r8) * 365.0_r8)
+      sr_age(ft, s) = 0.0_r8
+      sr_used = .true.
+   end do
+end subroutine sr_take
+
+! the site's patch whose age is closest to age (age < 0: the youngest)
+function sr_patch(site, age) result(best)
+   type(ed_site_type), intent(in), target :: site
+   real(r8), intent(in) :: age
+   type(fates_patch_type), pointer :: best, cp
+   real(r8) :: dmin, d
+   best => null()
+   dmin = huge(1.0_r8)
+   cp => site%oldest_patch
+   do while (associated(cp))
+      if (age < 0.0_r8) then
+         d = cp%age
+      else
+         d = abs(cp%age - age)
+      end if
+      if (d < dmin) then
+         dmin = d
+         best => cp
+      end if
+      cp => cp%younger
+   end do
+end function sr_patch
+
+!-------------------------------------------------------------------------------
+! Daily, after rsv_release: (1) the N each PFT's stump roots won from the soil (sr_buf) goes to the storage
+! of that PFT's leaf-on cohorts in patches no older than the pool (+1 yr: the cut area), shared by cohort
+! biomass as rsv_release does (flux_generic_in; held while none is leaf-on); (2) the roots die at sr_k:
+! their C and N go into the fine-root litter of the patch whose age is closest to the pool's, keeping its
+! layer / decomposability split (flux_generic_in). A pool below 1e-6 kg C per site dies at once.
+!-------------------------------------------------------------------------------
+subroutine sr_daily(site, s)
+   type(ed_site_type), intent(inout), target :: site
+   integer, intent(in) :: s
+   type(fates_patch_type),  pointer :: cp, lp
+   type(fates_cohort_type), pointer :: c
+   real(r8) :: wsum, w, d, x, s0
+   integer  :: ft, el, pass
+   if (.not. allocated(sr_c)) return
+   do ft = 1, min(numpft, maxpft_mg)
+      if (sr_c(ft, s) <= 0.0_r8 .and. sr_buf(ft, s) <= 0.0_r8) cycle
+      sr_age(ft, s) = sr_age(ft, s) + 1.0_r8 / 365.0_r8
+      ! (1) N to the sprouts
+      if (sr_buf(ft, s) > 0.0_r8) then
+         wsum = 0.0_r8
+         do pass = 1, 2
+            cp => site%oldest_patch
+            do while (associated(cp))
+               if (cp%age <= sr_age(ft, s) + 1.0_r8) then
+                  c => cp%tallest
+                  do while (associated(c))
+                     if (c%pft == ft .and. c%status_coh == leaves_on .and. c%n > 0.0_r8) then
+                        w = c%n * (c%prt%GetState(leaf_organ, carbon12_element) + c%prt%GetState(fnrt_organ, carbon12_element) + &
+                             c%prt%GetState(sapw_organ, carbon12_element) + c%prt%GetState(struct_organ, carbon12_element))
+                        if (pass == 1) then
+                           wsum = wsum + w
+                        else if (wsum > 0.0_r8) then
+                           call SetState(c%prt, store_organ, nitrogen_element, &
+                                c%prt%GetState(store_organ, nitrogen_element) + sr_buf(ft, s) * w / wsum / c%n)
+                        end if
+                     end if
+                     c => c%shorter
+                  end do
+               end if
+               cp => cp%younger
+            end do
+            if (wsum <= 0.0_r8) exit
+         end do
+         if (wsum > 0.0_r8) then
+            do el = 1, num_elements
+               if (element_list(el) == nitrogen_element) &
+                  site%mass_balance(el)%flux_generic_in = site%mass_balance(el)%flux_generic_in + sr_buf(ft, s)
+            end do
+            sr_d(4, s) = sr_d(4, s) + sr_buf(ft, s) * area_inv
+            sr_buf(ft, s) = 0.0_r8
+         end if
+      end if
+      ! (2) root death into the cut patch's fine-root litter
+      if (sr_c(ft, s) > 0.0_r8) then
+         d = 1.0_r8 - exp(-sr_k(ft, s))
+         if (sr_c(ft, s) * (1.0_r8 - d) < 1.0e-6_r8) d = 1.0_r8
+         lp => sr_patch(site, sr_age(ft, s))
+         if (.not. associated(lp)) cycle
+         do el = 1, num_elements
+            if (element_list(el) == carbon12_element) then
+               x = d * sr_c(ft, s)
+               sr_d(5, s) = sr_d(5, s) + x * area_inv
+            else if (element_list(el) == nitrogen_element) then
+               x = d * sr_n(ft, s)
+               sr_d(6, s) = sr_d(6, s) + x * area_inv
+            else
+               cycle
+            end if
+            s0 = sum(lp%litter(el)%root_fines(:, :))
+            if (s0 > 0.0_r8) then
+               lp%litter(el)%root_fines(:, :) = lp%litter(el)%root_fines(:, :) * (1.0_r8 + x / lp%area / s0)
+            else
+               lp%litter(el)%root_fines(1, 1) = lp%litter(el)%root_fines(1, 1) + x / lp%area
+            end if
+            site%mass_balance(el)%flux_generic_in = site%mass_balance(el)%flux_generic_in + x
+         end do
+         sr_c(ft, s) = sr_c(ft, s) * (1.0_r8 - d)
+         sr_n(ft, s) = sr_n(ft, s) * (1.0_r8 - d)
+         if (d >= 1.0_r8) then
+            sr_c(ft, s) = 0.0_r8; sr_n(ft, s) = 0.0_r8
+         end if
+      end if
+   end do
+end subroutine sr_daily
+
+!-------------------------------------------------------------------------------
+! Host coupling (rhessys_fates.F90 rhessys_veg_do):
+! mgmt_sr_divert: at the start of the FATES day, before the RHESSys-granted uptake (gN/m2/day) is shared
+!   among cohorts, the stump roots' share of yesterday's claim (sr_dem / sr_ncap) is taken off it and
+!   added to each PFT's sr_buf by its root C. No FATES flux: the N has not entered FATES.
+! mgmt_sr_claim: at the end of the FATES day, the stump-root claim at the FATES root-capacity rate
+!   (gN/m2/day), added by the caller to out%ncap; ncap_tot = that total claim, kept for tomorrow's split.
+!-------------------------------------------------------------------------------
+subroutine mgmt_sr_divert(s, nh4, no3)
+   integer,  intent(in)    :: s
+   real(r8), intent(inout) :: nh4, no3
+   real(r8) :: f, take, csum
+   integer  :: ft
+   if (.not. allocated(sr_c)) return
+   if (sr_dem(s) <= 0.0_r8 .or. sr_ncap(s) <= 0.0_r8) return
+   csum = sum(sr_c(:, s))
+   if (csum <= 0.0_r8) return
+   f = min(1.0_r8, sr_dem(s) / sr_ncap(s))
+   take = f * (max(nh4, 0.0_r8) + max(no3, 0.0_r8))          ! gN/m2/day
+   nh4 = nh4 * (1.0_r8 - f)
+   no3 = no3 * (1.0_r8 - f)
+   do ft = 1, maxpft_mg
+      if (sr_c(ft, s) > 0.0_r8) sr_buf(ft, s) = sr_buf(ft, s) + take * 1.0e-3_r8 / area_inv * sr_c(ft, s) / csum
+   end do
+   sr_d(3, s) = sr_d(3, s) + take * 1.0e-3_r8
+end subroutine mgmt_sr_divert
+
+real(r8) function mgmt_sr_claim(s, ncap_fates)
+   integer,  intent(in) :: s
+   real(r8), intent(in) :: ncap_fates
+   integer :: ft
+   mgmt_sr_claim = 0.0_r8
+   if (.not. allocated(sr_c)) return
+   do ft = 1, min(numpft, maxpft_mg)
+      if (sr_c(ft, s) > 0.0_r8) mgmt_sr_claim = mgmt_sr_claim + sr_c(ft, s) * area_inv * 1000.0_r8 * 86400.0_r8 * &
+           (EDPftvarcon_inst%vmax_nh4(ft) + EDPftvarcon_inst%vmax_no3(ft))
+   end do
+   sr_dem(s) = mgmt_sr_claim
+   sr_ncap(s) = ncap_fates + mgmt_sr_claim
+end function mgmt_sr_claim
+
+! Serial, after all sites: <diag prefix>_fates_sroot.csv rows for sites with a stump-root pool or today's
+! fluxes (g/m2, g/m2/day), then today's fluxes go into the run sums
+subroutine sr_write_day()
+   integer :: s, u, k
+   logical, save :: first = .true.
+   character(len=1024) :: fn
+   if (.not. allocated(sr_c)) return
+   if (.not. sr_used) return
+   k = index(diag_file, 'mgmt.csv', back=.true.)
+   if (len_trim(diag_file) > 0 .and. k > 0) then
+      fn = diag_file(1:k-1)//'sroot.csv'
+      if (first) then
+         open(newunit=u, file=trim(fn), status='replace', action='write')
+         write(u,'(a)') 'date,patchID,root_c_g_m2,root_n_g_m2,n_waiting_g_m2,claim_gN_m2_day,'// &
+              'c_in,n_in,n_won,n_to_sprouts,c_died,n_died'
+         first = .false.
+      else
+         open(newunit=u, file=trim(fn), status='old', position='append', action='write')
+      end if
+      do s = 1, nsites_mg
+         if (sum(sr_c(:, s)) <= 0.0_r8 .and. sum(sr_buf(:, s)) <= 0.0_r8 .and. all(sr_d(:, s) == 0.0_r8)) cycle
+         write(u,'(i4.4,"-",i2.2,"-",i2.2,",",i0,10(",",es13.6))') hlm_current_year, hlm_current_month, &
+              hlm_current_day, site_pid(s), sum(sr_c(:, s)) * area_inv * 1000.0_r8, sum(sr_n(:, s)) * area_inv * 1000.0_r8, &
+              sum(sr_buf(:, s)) * area_inv * 1000.0_r8, sr_dem(s), sr_d(:, s) * 1000.0_r8
+      end do
+      close(u)
+   end if
+   sr_tot = sr_tot + sr_d
+   sr_d = 0.0_r8
+end subroutine sr_write_day
+
+! host restart: mode 0 get / 1 set site s, v = [C(16), N(16), k(16), age(16), N waiting(16), claim, total claim]
+subroutine mgmt_sroot(s, mode, v)
+   integer,  intent(in)    :: s, mode
+   real(r8), intent(inout) :: v(5 * maxpft_mg + 2)
+   if (.not. allocated(sr_c)) return
+   if (mode == 0) then
+      v(1:maxpft_mg) = sr_c(:, s); v(maxpft_mg+1:2*maxpft_mg) = sr_n(:, s)
+      v(2*maxpft_mg+1:3*maxpft_mg) = sr_k(:, s); v(3*maxpft_mg+1:4*maxpft_mg) = sr_age(:, s)
+      v(4*maxpft_mg+1:5*maxpft_mg) = sr_buf(:, s)
+      v(5*maxpft_mg+1) = sr_dem(s); v(5*maxpft_mg+2) = sr_ncap(s)
+   else
+      sr_c(:, s) = v(1:maxpft_mg); sr_n(:, s) = v(maxpft_mg+1:2*maxpft_mg)
+      sr_k(:, s) = v(2*maxpft_mg+1:3*maxpft_mg); sr_age(:, s) = v(3*maxpft_mg+1:4*maxpft_mg)
+      sr_buf(:, s) = v(4*maxpft_mg+1:5*maxpft_mg)
+      sr_dem(s) = v(5*maxpft_mg+1); sr_ncap(s) = v(5*maxpft_mg+2)
+      if (any(sr_c(:, s) > 0.0_r8) .or. any(sr_buf(:, s) > 0.0_r8)) sr_used = .true.
+   end if
+end subroutine mgmt_sroot
+
+!-------------------------------------------------------------------------------
+! resprout_reserve: after rx_resprout on a removal day, rs_reserve x the killed belowground C of each
+! sprouting PFT is taken from the cut (youngest) patch's belowground CWD and fine-root litter (each pool
+! in proportion; N at the PFT's fine-root N:C, at most the litter N) into the site's root reserve of that
+! PFT (flux_generic_out; rsv_release books it back in as it goes to the sprouts)
+!-------------------------------------------------------------------------------
+subroutine rsv_take(site, s, e)
+   type(ed_site_type), intent(inout), target :: site
+   integer,          intent(in) :: s
+   type(mg_event_t), intent(in) :: e
+   type(fates_patch_type), pointer :: cp, young
+   real(r8) :: want(3), avail, q, got_c
+   integer  :: ft, el
+   young => null()
+   cp => site%oldest_patch
+   do while (associated(cp))
+      if (.not. associated(young)) then
+         young => cp
+      else if (cp%age < young%age) then
+         young => cp
+      end if
+      cp => cp%younger
+   end do
+   if (.not. associated(young)) return
+   do ft = 1, min(numpft, maxpft_mg)
+      if (e%rs_frac(ft) <= 0.0_r8 .or. rx_bgc(ft, s) <= 0.0_r8) cycle
+      got_c = 0.0_r8
+      do el = 1, num_elements
+         if (element_list(el) == carbon12_element) then
+            want(1) = e%rs_reserve * e%rs_frac(ft) * rx_bgc(ft, s)
+         else if (element_list(el) == nitrogen_element) then
+            want(1) = got_c * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(fnrt_organ))
+         else
+            cycle
+         end if
+         avail = (sum(young%litter(el)%root_fines(:, :)) + sum(young%litter(el)%bg_cwd(:, :))) * young%area
+         if (avail <= 0.0_r8 .or. want(1) <= 0.0_r8) cycle
+         q = min(1.0_r8, want(1) / avail)
+         young%litter(el)%root_fines(:, :) = young%litter(el)%root_fines(:, :) * (1.0_r8 - q)
+         young%litter(el)%bg_cwd(:, :) = young%litter(el)%bg_cwd(:, :) * (1.0_r8 - q)
+         site%mass_balance(el)%flux_generic_out = site%mass_balance(el)%flux_generic_out + q * avail
+         if (element_list(el) == carbon12_element) then
+            got_c = q * avail
+            rsv_c(ft, s) = rsv_c(ft, s) + got_c
+            tot_rsv_in = tot_rsv_in + got_c * area_inv
+         else
+            rsv_n(ft, s) = rsv_n(ft, s) + q * avail
+            tot_rsv_nin = tot_rsv_nin + q * avail * area_inv
+         end if
+      end do
+      if (got_c > 0.0_r8) then
+         rsv_age(ft, s) = 0.0_r8
+         rsv_tau(ft, s) = max(e%rs_tau, 0.05_r8)
+      end if
+   end do
+end subroutine rsv_take
+
+!-------------------------------------------------------------------------------
+! Daily: each PFT's root reserve releases 1/(tau x 180) of its C and N per leaf-on day into the storage
+! of that PFT's leaf-on cohorts in FATES patches no older than the reserve (+1 yr: the cut area), shared
+! by cohort biomass (sprouts before seedlings); FATES moves storage above target into the next day's
+! growth (PRTAllometricCNPMod step 0). Booked as flux_generic_in. Held while no such cohort is leaf-on.
+!-------------------------------------------------------------------------------
+subroutine rsv_release(site, s)
+   type(ed_site_type), intent(inout), target :: site
+   integer, intent(in) :: s
+   type(fates_patch_type),  pointer :: cp
+   type(fates_cohort_type), pointer :: c
+   real(r8) :: wsum, w, r, relc, reln, x
+   integer  :: ft, el, pass
+   do ft = 1, min(numpft, maxpft_mg)
+      if (rsv_c(ft, s) <= 0.0_r8 .and. rsv_n(ft, s) <= 0.0_r8) cycle
+      rsv_age(ft, s) = rsv_age(ft, s) + 1.0_r8 / 365.0_r8
+      r = min(1.0_r8, 1.0_r8 / (rsv_tau(ft, s) * 180.0_r8))
+      relc = rsv_c(ft, s) * r; reln = rsv_n(ft, s) * r
+      wsum = 0.0_r8
+      do pass = 1, 2
+         cp => site%oldest_patch
+         do while (associated(cp))
+            if (cp%age <= rsv_age(ft, s) + 1.0_r8) then
+               c => cp%tallest
+               do while (associated(c))
+                  if (c%pft == ft .and. c%status_coh == leaves_on .and. c%n > 0.0_r8) then
+                     w = c%n * (c%prt%GetState(leaf_organ, carbon12_element) + c%prt%GetState(fnrt_organ, carbon12_element) + &
+                          c%prt%GetState(sapw_organ, carbon12_element) + c%prt%GetState(struct_organ, carbon12_element))
+                     if (pass == 1) then
+                        wsum = wsum + w
+                     else if (wsum > 0.0_r8) then
+                        do el = 1, num_elements
+                           if (element_list(el) == carbon12_element) then
+                              x = relc
+                           else if (element_list(el) == nitrogen_element) then
+                              x = reln
+                           else
+                              cycle
+                           end if
+                           call SetState(c%prt, store_organ, element_list(el), &
+                                c%prt%GetState(store_organ, element_list(el)) + x * w / wsum / c%n)
+                        end do
+                     end if
+                  end if
+                  c => c%shorter
+               end do
+            end if
+            cp => cp%younger
+         end do
+         if (wsum <= 0.0_r8) exit
+      end do
+      if (wsum <= 0.0_r8) cycle
+      do el = 1, num_elements
+         if (element_list(el) == carbon12_element) then
+            site%mass_balance(el)%flux_generic_in = site%mass_balance(el)%flux_generic_in + relc
+         else if (element_list(el) == nitrogen_element) then
+            site%mass_balance(el)%flux_generic_in = site%mass_balance(el)%flux_generic_in + reln
+         end if
+      end do
+      rsv_c(ft, s) = rsv_c(ft, s) - relc; rsv_n(ft, s) = rsv_n(ft, s) - reln
+      tot_rsv_out = tot_rsv_out + relc * area_inv
+      if (rsv_c(ft, s) < 1.0e-9_r8) then
+         rsv_c(ft, s) = 0.0_r8; rsv_n(ft, s) = 0.0_r8
+      end if
+   end do
+end subroutine rsv_release
+
+!-------------------------------------------------------------------------------
+! Host access (bindings in rhessys_fates.F90):
+! mgmt_slash: v(1) CWD (kg C/m2) today's removals added to the site (then reset), v(2) its slash_resp
+! share, v(3) the site's CWD C now (kg/m2)
+! mgmt_rsv: mode 0 get / 1 set the root reserves of site s, v = [C(16), N(16), tau(16), age(16)] (kg per site)
+!-------------------------------------------------------------------------------
+subroutine mgmt_slash(site, s, v)
+   type(ed_site_type), intent(in), target :: site
+   integer,  intent(in)  :: s
+   real(r8), intent(out) :: v(3)
+   v = 0.0_r8
+   if (.not. allocated(sl_new)) return
+   v(1) = sl_new(s); v(2) = sl_f(s)
+   if (sl_new(s) > 0.0_r8) sl_new(s) = 0.0_r8
+   v(3) = site_cwd_c(site) * area_inv
+end subroutine mgmt_slash
+
+subroutine mgmt_rsv(s, mode, v)
+   integer,  intent(in)    :: s, mode
+   real(r8), intent(inout) :: v(4 * maxpft_mg)
+   if (.not. allocated(rsv_c)) return
+   if (mode == 0) then
+      v(1:maxpft_mg) = rsv_c(:, s); v(maxpft_mg+1:2*maxpft_mg) = rsv_n(:, s)
+      v(2*maxpft_mg+1:3*maxpft_mg) = rsv_tau(:, s); v(3*maxpft_mg+1:4*maxpft_mg) = rsv_age(:, s)
+   else
+      rsv_c(:, s) = v(1:maxpft_mg); rsv_n(:, s) = v(maxpft_mg+1:2*maxpft_mg)
+      rsv_tau(:, s) = max(v(2*maxpft_mg+1:3*maxpft_mg), 0.05_r8); rsv_age(:, s) = v(3*maxpft_mg+1:4*maxpft_mg)
+   end if
+end subroutine mgmt_rsv
+
 subroutine mgmt_write_day()
    integer :: s, u
+   call sr_write_day()
    if (.not. allocated(d_on)) return
    if (.not. any(d_on)) return
    if (len_trim(diag_file) == 0) return
@@ -600,6 +1133,16 @@ subroutine mgmt_summary(u)
         ' killed stems/ha (sum) ', tot_rx_killed, ' resprouted stems/ha (sum) ', tot_rs_stems, &
         ' resprout C (kgC/m2, sum) ', tot_rs_c, ' of it not covered by fine-root litter ', tot_rs_short, &
         ' mean sprout dbh (cm) ', tot_rs_dsum / max(tot_rs_stems, nearzero)
+   if (n_rx_events == 0 .and. tot_rs_stems > 0.0_r8) write(u,*) 'rhessys_fates_mgmt: removal resprouting: ', &
+        'resprouted stems/ha (sum) ', tot_rs_stems, ' resprout C (kgC/m2, sum) ', tot_rs_c, &
+        ' of it not covered by root litter ', tot_rs_short, ' mean sprout dbh (cm) ', tot_rs_dsum / max(tot_rs_stems, nearzero)
+   if (tot_rsv_in > 0.0_r8) write(u,*) 'rhessys_fates_mgmt: stump root reserves (kg/m2, site sums): C in ', tot_rsv_in, &
+        ' N in ', tot_rsv_nin, ' C released to sprouts ', tot_rsv_out, ' C still held ', sum(rsv_c) * area_inv
+   if (sr_used) write(u,*) 'rhessys_fates_mgmt: stump roots (kg/m2, site sums): C in ', sum(sr_tot(1,:)), &
+        ' N in ', sum(sr_tot(2,:)), ' N won from soil ', sum(sr_tot(3,:)), ' N to sprouts ', sum(sr_tot(4,:)), &
+        ' C died to litter ', sum(sr_tot(5,:)), ' N died ', sum(sr_tot(6,:)), ' C still alive ', sum(sr_c) * area_inv, &
+        ' N alive ', sum(sr_n) * area_inv, ' N waiting ', sum(sr_buf) * area_inv
+   if (tot_slash > 0.0_r8) write(u,*) 'rhessys_fates_mgmt: slash_resp tracked slash CWD (kgC/m2, site sums) ', tot_slash
 end subroutine mgmt_summary
 
 !===============================================================================
@@ -1435,6 +1978,24 @@ subroutine parse_event(spec, e)
             e%rs_dbh = 1.0_r8
             e%rs_dbh(1:min(size(r), maxpft_mg)) = r(1:min(size(r), maxpft_mg))
          end if
+      case ('resprout_stems', 'sprouts_per_stump')
+         call parse_real_list(val, r)
+         if (size(r) == 1) then
+            e%rs_nst = r(1)
+         else
+            e%rs_nst = 1.0_r8
+            e%rs_nst(1:min(size(r), maxpft_mg)) = r(1:min(size(r), maxpft_mg))
+         end if
+      case ('resprout_reserve')
+         call one(val, e%rs_reserve)
+      case ('resprout_tau')
+         call one(val, e%rs_tau)
+      case ('stump_roots')
+         call one(val, e%sr_frac)
+      case ('stump_root_tau')
+         call one(val, e%sr_tau)
+      case ('slash_resp', 'slash_respiration')
+         call one(val, e%slash_resp)
       case ('method')
          continue                                         ! VM: mow / herbicide are equivalent
       case ('flux_profile', 'profile')
@@ -1496,6 +2057,16 @@ subroutine parse_event(spec, e)
            call mg_fail('rx_fire resprout shares must be in [0,1]: '//trim(spec))
       if (any(e%rs_dbh <= 0.0_r8)) call mg_fail('rx_fire resprout_dbh must be > 0: '//trim(spec))
    end if
+   if (any(e%rs_frac < 0.0_r8) .or. any(e%rs_frac > 1.0_r8)) &
+        call mg_fail('resprout shares must be in [0,1]: '//trim(spec))
+   if (any(e%rs_nst < 1.0_r8)) call mg_fail('resprout_stems must be >= 1: '//trim(spec))
+   if (e%rs_reserve < 0.0_r8 .or. e%rs_reserve > 1.0_r8 .or. e%rs_tau <= 0.0_r8) &
+        call mg_fail('resprout_reserve must be in [0,1] and resprout_tau > 0: '//trim(spec))
+   if (e%sr_frac < 0.0_r8 .or. e%sr_frac > 1.0_r8) call mg_fail('stump_roots must be in [0,1]: '//trim(spec))
+   if (e%sr_frac > 0.0_r8 .and. num_elements < 2) call mg_fail('stump_roots needs FATES CNP (N): '//trim(spec))
+   if (e%slash_resp < 0.0_r8 .or. e%slash_resp >= 1.0_r8) call mg_fail('slash_resp must be in [0,1): '//trim(spec))
+   if ((any(e%rs_frac > 0.0_r8) .or. e%rs_reserve > 0.0_r8 .or. e%sr_frac > 0.0_r8 .or. e%slash_resp > 0.0_r8) .and. &
+        (e%op == op_plant .or. e%op == op_replant)) call mg_fail('resprout / slash_resp need a removal or rx_fire event: '//trim(spec))
    if (e%op == op_thin_row) then
       if (e%row_fraction <= 0.0_r8 .or. e%row_fraction > 1.0_r8) &
            call mg_fail('thin_row_low needs row_fraction in (0,1]: '//trim(spec))

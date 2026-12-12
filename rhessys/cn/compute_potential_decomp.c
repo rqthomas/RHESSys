@@ -155,6 +155,8 @@ int compute_potential_decomp(double tsoil, double maxpsi,
 	rfl1s1 = 0.39;
 	rfl2s2 = 0.55;
 	rfl4s3 = 0.29;
+	/* -demog_mic_rf (FATES mode 3; 1 = unchanged): litter -> soil microbial respiration fractions */
+	rfl1s1 *= rhessys_lit_rf_mult; rfl2s2 *= rhessys_lit_rf_mult; rfl4s3 *= rhessys_lit_rf_mult;
 	rfs1s2 = 0.28;
 	rfs2s3 = 0.46;
 	rfs3s4 = 0.55;
@@ -177,6 +179,8 @@ int compute_potential_decomp(double tsoil, double maxpsi,
 	ks2 = ks2_base * rate_scalar;
 	ks3 = ks3_base * rate_scalar;
 	ks4 = ks4_base * rate_scalar;
+	/* -demog_ad (FATES spin-up, ELM-style accelerated decomposition; 1 = unchanged) */
+	ks3 *= rhessys_ad_f3; ks4 *= rhessys_ad_f4;
 
 
 	/* initialize the potential loss and mineral N flux variables */

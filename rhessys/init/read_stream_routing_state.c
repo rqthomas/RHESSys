@@ -124,7 +124,7 @@ void	read_stream_routing_state(
 	{
 		int found = 0, found_t = 0, nt;
 		double Tw, Tg, Ts;
-		double bPOC, bPON, wc[9];
+		double bPOC, bPON, wc[11];
 		char line[1024];
 		int nwc;
 		while (fscanf(world_file, "%s", token) == 1) {
@@ -179,12 +179,13 @@ void	read_stream_routing_state(
 				   2026-10-08 on); older records have only the streambed store */
 				/* 8 values from 2026-11-06 on (+ refractory wc_DONr, wc_DOCr); 6-value records leave them empty */
 				/* 9th value from 2026-11-06 on: lag_water (kinematic-wave lag water in the solute store) */
-				wc[0] = wc[1] = wc[2] = wc[3] = wc[4] = wc[5] = wc[6] = wc[7] = wc[8] = 0.0;
+				wc[0] = wc[1] = wc[2] = wc[3] = wc[4] = wc[5] = wc[6] = wc[7] = wc[8] = wc[9] = wc[10] = 0.0;
 				if (fgets(line, sizeof(line), world_file) != NULL)
-					nwc = sscanf(line, "%lf %lf %lf %lf %lf %lf %lf %lf %lf", &wc[0], &wc[1], &wc[2], &wc[3], &wc[4], &wc[5], &wc[6], &wc[7], &wc[8]);
+					nwc = sscanf(line, "%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &wc[0], &wc[1], &wc[2], &wc[3], &wc[4], &wc[5], &wc[6], &wc[7], &wc[8], &wc[9], &wc[10]);
 				else nwc = 0;
-				if ((nwc != 6) && (nwc != 8) && (nwc != 9) && (nwc > 0)) {
-					fprintf(stderr, "FATAL ERROR: in read_stream_routing_state, stream_benthic_state record %d has %d water-column values (expected 6, 8 or 9)\n", i, nwc);
+				/* 10th-11th values from 2026-12-07 on, only for reaches holding benthic algae: alg_C alg_N (kg) */
+				if ((nwc != 6) && (nwc != 8) && (nwc != 9) && (nwc != 11) && (nwc > 0)) {
+					fprintf(stderr, "FATAL ERROR: in read_stream_routing_state, stream_benthic_state record %d has %d water-column values (expected 6, 8, 9 or 11)\n", i, nwc);
 					exit(EXIT_FAILURE);
 				}
 				if ((stream_list == NULL) || (stream_list->stream_network == NULL)) continue;
@@ -201,6 +202,8 @@ void	read_stream_routing_state(
 						stream_list->stream_network[k].wc_DONr = wc[6];
 						stream_list->stream_network[k].wc_DOCr = wc[7];
 						stream_list->stream_network[k].lag_water = wc[8];
+						stream_list->stream_network[k].alg_C = wc[9];
+						stream_list->stream_network[k].alg_N = wc[10];
 						break;
 					}
 			}

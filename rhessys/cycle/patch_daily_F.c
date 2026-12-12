@@ -74,6 +74,7 @@
 /*														*/
 /*--------------------------------------------------------------*/
 #include <stdio.h>
+#include <string.h>
 #include <stdlib.h>
 #include <math.h>
 #include "rhessys.h"
@@ -2092,8 +2093,9 @@ void		patch_daily_F(
 		/* FATES mode 3: plant N demand = FATES RD uptake capacity */
 		if (command_line[0].demog_flag)
 			veg_host_ndemand(patch, command_line);
-		/* -demog_nneed: plant-priority competition (host); otherwise RHESSys's */
-		if (!((command_line[0].demog_flag == 3) && command_line[0].demog_nneed
+		/* -demog_nneed: plant-priority competition, -demog_ncomp: competition-only plant demand (host);
+		   otherwise RHESSys's */
+		if (!((command_line[0].demog_flag == 3) && (command_line[0].demog_nneed || (command_line[0].demog_ncomp > 1.0) || (command_line[0].demog_ncomp_need > 0.0))
 		      && veg_host_sminn_competition(patch, command_line)))
                 resolve_sminn_competition(&(patch[0].soil_ns),patch[0].surface_NO3,
                         patch[0].surface_NH4,
@@ -2657,7 +2659,11 @@ void		patch_daily_F(
 			&(patch[0].ndf),
 			patch[0].soil_defaults[0][0].soil_type,
 			patch[0].rootzone.S, patch[0].theta_std,
-			patch[0].soil_defaults[0][0].denitrif_proportion) != 0){
+			/* -demog_denit_hot (FATES mode 3, 2026-11-13): saturation hot spots (Wexler et al. 2014 PNAS; Morse et al.
+			   2015): denitrif_proportion x a factor ramped 1 -> mult as the root-zone saturation rises S0 -> S1 */
+			patch[0].soil_defaults[0][0].denitrif_proportion * ((rhessys_dh_mult == 1.0) ? 1.0 :
+				1.0 + (rhessys_dh_mult - 1.0) * min(1.0, max(0.0, (patch[0].rootzone.S - rhessys_dh_s0)
+				/ (rhessys_dh_s1 - rhessys_dh_s0))))) != 0){
 			fprintf(stderr,"fATAL ERROR: in update_denitrif() ... Exiting\n");
 			exit(EXIT_FAILURE);
 		}
@@ -2900,7 +2906,9 @@ if ( command_line[0].verbose_flag == -5 ){
 #endif
 	{
 		void ncomp_eod(struct patch_object *, struct date);
+		void ncomp_patchyr(struct patch_object *, struct zone_object *, struct date);
 		ncomp_eod(patch, current_date);
+		ncomp_patchyr(patch, zone, current_date);
 	}
 	return;
 } /*end patch_daily_F.c*/
@@ -3067,4 +3075,143 @@ void ncomp_eod(struct patch_object *patch, struct date d)
 		for (k = 0; k < NCE_N; k++) acc[k] += patch[0].area * v[k];
 		area += patch[0].area;
 	}
+}
+
+/*--------------------------------------------------------------------------*/
+/* ncomp_patchyr: per-patch annual N-competition summary (2026-11-10, user:  */
+/* give soil microbes legacy-like N demand during decomposition - find where */
+/* FATES and legacy microbial demand differ). Enabled only by the environment */
+/* variable RHESSYS_NCOMP_PATCHYR (any value); writes ncomp_patchyr.csv, one  */
+/* line per patch and calendar year (written when the patch sees a new year). */
+/* Sums are kg/m2/yr, pools kg/m2. Output only: no model state is touched.    */
+/* Each patch updates only its own slot; slot creation and file writes are    */
+/* serialized (patch_daily_F runs inside basin_daily_F's OpenMP loop).        */
+/*--------------------------------------------------------------------------*/
+#define NPY_N 22
+#define NPY_CAP 65536
+struct npy_slot { int id; int year; int days; double a[NPY_N]; };
+static double npy_totaln(struct patch_object *patch)
+{
+	int i;
+	double t = 0.0;
+	for (i = 0; i < patch[0].num_canopy_strata; i++) {
+		struct canopy_strata_object *s = patch[0].canopy_strata[i];
+		struct nstate_struct *n = &(s[0].ns);
+		t += s[0].cover_fraction * (n->npool + n->leafn + n->dead_leafn + n->live_stemn + n->dead_stemn
+			+ n->live_crootn + n->dead_crootn + n->frootn + n->retransn
+			+ n->leafn_transfer + n->livestemn_transfer + n->deadstemn_transfer + n->livecrootn_transfer
+			+ n->deadcrootn_transfer + n->frootn_transfer + n->leafn_store + n->livestemn_store
+			+ n->deadstemn_store + n->livecrootn_store + n->deadcrootn_store + n->frootn_store
+			+ n->cwdn + n->cwdn_bg + s[0].NO3_stored);
+	}
+	t += patch[0].litter_ns.litr1n + patch[0].litter_ns.litr2n + patch[0].litter_ns.litr3n + patch[0].litter_ns.litr4n
+		+ patch[0].litter_ns.litr1n_bg + patch[0].litter_ns.litr2n_bg + patch[0].litter_ns.litr3n_bg
+		+ patch[0].litter_ns.litr4n_bg + patch[0].litter.NO3_stored;
+	t += patch[0].soil_ns.soil1n + patch[0].soil_ns.soil2n + patch[0].soil_ns.soil3n + patch[0].soil_ns.soil4n
+		+ patch[0].soil_ns.sminn + patch[0].soil_ns.nitrate + patch[0].soil_ns.DON;
+	t += patch[0].surface_NO3 + patch[0].surface_NH4 + patch[0].surface_DON + patch[0].surface_sedN;
+	return t;
+}
+void ncomp_patchyr(struct patch_object *patch, struct zone_object *zone, struct date d)
+{
+	static int init = 0;
+	static FILE *f = NULL;
+	static struct npy_slot *tab = NULL;
+	struct npy_slot *s = NULL;
+	struct ndayflux_patch_struct *n = &(patch[0].ndf);
+	struct cdayflux_patch_struct *c = &(patch[0].cdf);
+	double v[NPY_N], src[10];
+	unsigned int h;
+	int k, i;
+	if (!init) {
+		#pragma omp critical(npy_io)
+		{
+			if (!init) {
+				if (getenv("RHESSYS_NCOMP_PATCHYR") != NULL) {
+					/* value "1" -> ncomp_patchyr.csv in the working directory, else the value is the file path */
+					const char *pv = getenv("RHESSYS_NCOMP_PATCHYR");
+					f = fopen((strcmp(pv, "1") == 0) ? "ncomp_patchyr.csv" : pv, "w");
+					tab = (struct npy_slot *) calloc(NPY_CAP, sizeof(struct npy_slot));
+					if (f != NULL && tab != NULL) {
+						for (i = 0; i < NPY_CAP; i++) tab[i].id = -1;
+						fprintf(f, "patchID,year,days,area,soil_depth,mineralized,potential_immob,immob_act,"
+							"plant_uptake,nitrif,denitrif,N_to_gw,litC_in_leaf,litC_in_froot,litC_in_cwd,"
+							"litC_in_fates,litN_in,nlim_days,nitrate_mean,sminn_mean,"
+							"litter_c_end,litter_n_end,soil_c_end,soil_n_end,strata_cwdc_end,"
+							"ndep,DON_to_gw,PON_to_stream,nfix,total_n_end,rz_S_mean,sat_def_mean\n");
+					} else f = NULL;
+				}
+				init = 1;
+			}
+		}
+	}
+	if (f == NULL) return;
+	if (patch[0].canopy_strata == NULL || patch[0].num_canopy_strata <= 0 ||
+	    patch[0].canopy_strata[0][0].defaults[0][0].epc.veg_type == NON_VEG) return;
+	h = ((unsigned int) patch[0].ID * 2654435761u) % NPY_CAP;
+	for (i = 0; i < NPY_CAP; i++) {
+		k = (h + i) % NPY_CAP;
+		if (tab[k].id == patch[0].ID) { s = &tab[k]; break; }
+		if (tab[k].id == -1) {
+			#pragma omp critical(npy_io)
+			{
+				if (tab[k].id == -1) { tab[k].id = patch[0].ID; tab[k].year = (int) d.year; }
+			}
+			if (tab[k].id == patch[0].ID) { s = &tab[k]; break; }
+		}
+	}
+	if (s == NULL) return;
+	if (s->year != (int) d.year && s->days > 0) {
+		double sc = 0.0, sn = 0.0, cw = 0.0;
+		struct soil_c_object *scs = &(patch[0].soil_cs);
+		struct soil_n_object *sns = &(patch[0].soil_ns);
+		sc = scs->soil1c + scs->soil2c + scs->soil3c + scs->soil4c;
+		sn = sns->soil1n + sns->soil2n + sns->soil3n + sns->soil4n;
+		for (i = 0; i < patch[0].num_canopy_strata; i++) cw += patch[0].canopy_strata[i][0].cs.cwdc;
+		#pragma omp critical(npy_io)
+		{
+			fprintf(f, "%d,%d,%d,%.6e,%.4f", s->id, s->year, s->days, patch[0].area,
+				patch[0].soil_defaults[0][0].soil_depth);
+			for (k = 0; k < 13; k++) fprintf(f, ",%.6e", s->a[k]);
+			fprintf(f, ",%.6e,%.6e", s->a[15] / s->days, s->a[16] / s->days);
+			fprintf(f, ",%.6e,%.6e,%.6e,%.6e,%.6e",
+				patch[0].litter_cs.litr1c + patch[0].litter_cs.litr2c + patch[0].litter_cs.litr3c + patch[0].litter_cs.litr4c
+				+ patch[0].litter_cs.litr1c_bg + patch[0].litter_cs.litr2c_bg + patch[0].litter_cs.litr3c_bg + patch[0].litter_cs.litr4c_bg,
+				patch[0].litter_ns.litr1n + patch[0].litter_ns.litr2n + patch[0].litter_ns.litr3n + patch[0].litter_ns.litr4n
+				+ patch[0].litter_ns.litr1n_bg + patch[0].litter_ns.litr2n_bg + patch[0].litter_ns.litr3n_bg + patch[0].litter_ns.litr4n_bg,
+				sc, sn, cw);
+			fprintf(f, ",%.6e,%.6e,%.6e,%.6e,%.6e,%.6e,%.6e\n", s->a[17], s->a[18], s->a[19], s->a[20],
+				npy_totaln(patch), s->a[13] / s->days, s->a[14] / s->days);
+		}
+		for (k = 0; k < NPY_N; k++) s->a[k] = 0.0;
+		s->days = 0;
+	}
+	s->year = (int) d.year;
+	v[0] = n->mineralized; v[1] = n->potential_immob;
+	v[2] = n->potential_immob * patch[0].soil_ns.fract_potential_immob;
+	v[3] = n->sminn_to_npool; v[4] = n->sminn_to_nitrate; v[5] = n->denitrif; v[6] = n->N_to_gw;
+	v[7] = c->leafc_to_litr1c + c->leafc_to_litr2c + c->leafc_to_litr3c + c->leafc_to_litr4c
+		+ c->m_leafc_to_litr1c + c->m_leafc_to_litr2c + c->m_leafc_to_litr3c + c->m_leafc_to_litr4c;
+	v[8] = c->frootc_to_litr1c_bg + c->frootc_to_litr2c_bg + c->frootc_to_litr3c_bg + c->frootc_to_litr4c_bg
+		+ c->m_frootc_to_litr1c_bg + c->m_frootc_to_litr2c_bg + c->m_frootc_to_litr3c_bg + c->m_frootc_to_litr4c_bg;
+	v[9] = c->cwdc_to_litr2c + c->cwdc_to_litr3c + c->cwdc_to_litr4c
+		+ c->cwdc_to_litr2c_bg + c->cwdc_to_litr3c_bg + c->cwdc_to_litr4c_bg;
+	veg_host_litter_src(patch, src);			/* gC or gN /m2/day */
+	v[10] = 0.0; for (k = 0; k < 5; k++) v[10] += src[k] / 1000.0;
+	v[11] = n->leafn_to_litr1n + n->leafn_to_litr2n + n->leafn_to_litr3n + n->leafn_to_litr4n
+		+ n->m_leafn_to_litr1n + n->m_leafn_to_litr2n + n->m_leafn_to_litr3n + n->m_leafn_to_litr4n
+		+ n->frootn_to_litr1n_bg + n->frootn_to_litr2n_bg + n->frootn_to_litr3n_bg + n->frootn_to_litr4n_bg
+		+ n->m_frootn_to_litr1n_bg + n->m_frootn_to_litr2n_bg + n->m_frootn_to_litr3n_bg + n->m_frootn_to_litr4n_bg
+		+ n->cwdn_to_litr2n + n->cwdn_to_litr3n + n->cwdn_to_litr4n
+		+ n->cwdn_to_litr2n_bg + n->cwdn_to_litr3n_bg + n->cwdn_to_litr4n_bg;
+	for (k = 5; k < 10; k++) v[11] += src[k] / 1000.0;
+	v[12] = (n->potential_immob > 0.0 && patch[0].soil_ns.fract_potential_immob < 1.0) ? 1.0 : 0.0;
+	v[13] = patch[0].soil_ns.nitrate; v[14] = patch[0].soil_ns.sminn;
+	/* slots: 0-12 summed as listed in the header (nlim_days = slot 12); 13/14 means */
+	for (k = 0; k < 13; k++) s->a[k] += v[k];
+	s->a[15] += v[13]; s->a[16] += v[14];
+	s->a[17] += zone[0].ndep_NO3 + zone[0].ndep_NH4; s->a[18] += n->DON_to_gw;
+	s->a[19] += patch[0].streamflow_PON; s->a[20] += n->nfix_to_sminn;
+	s->a[13] += patch[0].rootzone.S; s->a[14] += patch[0].sat_deficit;
+	s->days++;
 }

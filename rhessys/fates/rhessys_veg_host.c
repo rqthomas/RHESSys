@@ -73,6 +73,11 @@ static double		tot_effc = 0.0, tot_effn = 0.0;
 static double		(*site_wresp)[4] = NULL;
 static double		cwd_frac[2] = {0.0, 0.0}, tot_wresp = 0.0, tot_wood = 0.0;
 static double		command_line_wood_resp = 0.0;
+/* management slash_resp (rhessys_fates_mgmt): slash CWD C still on site per site (kgC/m2) and its respired
+   share; stump root reserves read from a restart (pushed to FATES after the driver file is read) */
+static double		*site_slash = NULL, *site_slash_f = NULL, (*site_rsv)[64] = NULL, (*site_sroot)[82] = NULL;
+static int		mgmt_host_on = 0, rsv_restored = 0, sroot_restored = 0;
+static double		tot_slresp = 0.0, tot_slfrag = 0.0;
 /* Phase 6: TEC disturbance events pending for the next FATES step, per site
    and leaf habit ([0] evergreen, [1] deciduous): removal (thin_harvest) and
    mortality (thin_remain / _fire_remain / _snags) fractions of above-ground C */
@@ -89,6 +94,8 @@ static double		tot_firec = 0.0, tot_firen = 0.0, tot_harvc = 0.0, tot_harvn = 0.
 static double		tot_streamc = 0.0, tot_streamn = 0.0;	/* FATES leaf litter into streams (g/m2/day x area) */
 /* -demog_litter_direct: FATES fine litter filed into RHESSys pools with the legacy rules */
 static int		litter_direct = 0;
+static int		host_rootcap = 0;	/* -demog_rootcap: FATES roots only in the RHESSys root zone */
+static int		host_rootdyn = 0;	/* -demog_rootdyn: root depth from FATES root C (legacy equation) */
 static int		host_ndiurnal = 1;	/* -demog_diurnal: daylight flux sub-steps */
 static long		ld_nfall = 0, ld_nall = 0;	/* site-days whose labile N fell back to C-proportional */
 static double		ld_c3 = 0.0, ld_c = 0.0;	/* C into shielded cellulose / all C filed (x area) */
@@ -259,6 +266,36 @@ static void apply_structure(struct patch_object *patch, struct veg_out *o)
 		st[0].epv.height = o[0].htop;
 	}
 	sort_patch_layers(patch, &rec);
+	/*------------------------------------------------------------------*/
+	/* -demog_rootdyn (2026-12-10, user: "Copy legacy exactly"): each    */
+	/* vegetated stratum's root depth from legacy update_rooting_depth     */
+	/* (Arora & Boer eqn 11) with the FATES site root C (kgC/m2: fine root */
+	/* + belowground sapwood and structure of all cohorts) in place of     */
+	/* frootc + live_crootc + dead_crootc: TREE 3 (2 rootc / stem_density) */
+	/* ^root_growth_direction / root_distrib_parm, others without the stem */
+	/* density; capped at epc.max_root_depth and effective soil depth      */
+	/* - 0.0001, floored at 0; not updated when rootc <= 0, as legacy.     */
+	/* patch_daily_I / _F take the patch depth as the strata maximum and   */
+	/* move rz <-> unsat water as roots grow or die back (legacy code); the */
+	/* N access fraction and -demog_rootcap follow.                        */
+	/*------------------------------------------------------------------*/
+	if (host_rootdyn && (o[0].rootc_m2 > ZERO)) {
+		double d;
+		for (i = 0; i < patch[0].num_canopy_strata; i++) {
+			st = patch[0].canopy_strata[i];
+			if (st[0].defaults[0][0].epc.veg_type == NON_VEG)
+				continue;
+			if (st[0].defaults[0][0].epc.veg_type == TREE)
+				d = 3.0 * pow(2.0 * o[0].rootc_m2 / st[0].cs.stem_density,
+					st[0].defaults[0][0].epc.root_growth_direction) / st[0].defaults[0][0].epc.root_distrib_parm;
+			else
+				d = 3.0 * pow(2.0 * o[0].rootc_m2,
+					st[0].defaults[0][0].epc.root_growth_direction) / st[0].defaults[0][0].epc.root_distrib_parm;
+			d = min(d, st[0].defaults[0][0].epc.max_root_depth);
+			d = min(d, patch[0].soil_defaults[0][0].effective_soil_depth - 0.0001);
+			st[0].rootzone.depth = max(d, 0.0);
+		}
+	}
 }
 
 /*--------------------------------------------------------------------------*/
@@ -321,6 +358,29 @@ static void file_litter(const double *c, const double *n, int fines, double *pc[
 	}
 }
 
+/* slash_resp: add the slash today's removals put into FATES CWD, return the respired share of today's
+   CWD fragments (slash share of the site's CWD x slash_resp) and take the slash part of the fragments
+   (frag, kgC/m2) off the tracker. All wood N still enters RHESSys litter (Mattson et al. 1987: decaying
+   slash keeps its N). */
+static double slash_share(int site, double frag)
+{
+	double v[3], sh;
+	if (!mgmt_host_on)
+		return(0.0);
+	veg_mgmt_slash(&site, v);
+	if (v[0] > 0.0) {
+		site_slash[site - 1] += v[0];
+		site_slash_f[site - 1] = v[1];
+	}
+	if ((site_slash[site - 1] <= 0.0) || (v[2] <= 0.0) || (frag <= 0.0))
+		return(0.0);
+	sh = min(1.0, site_slash[site - 1] / v[2]);
+	site_slash[site - 1] -= sh * frag;
+	if (site_slash[site - 1] < 1.0e-12)
+		site_slash[site - 1] = 0.0;
+	return(site_slash_f[site - 1] * sh * (1.0 - command_line_wood_resp));
+}
+
 static void fates_litter_and_budget(struct patch_object *patch, int site, double given)
 {
 	double	litn, res, res2, exp_n = 0.0;
@@ -355,12 +415,24 @@ static void fates_litter_and_budget(struct patch_object *patch, int site, double
 			n[k] = LD(k, 0, 1) + LD(k, 1, 1);
 		}
 		file_litter(c, n, 1, sc, sn);
-		for (k = 0; k < 3; k++) { c[k] = LD(k, 2, 0); n[k] = LD(k, 2, 1); }	/* AG CWD */
-		file_litter(c, n, 0, sc, sn);
-		for (k = 0; k < 3; k++) { c[k] = LD(k, 3, 0); n[k] = LD(k, 3, 1); }	/* fine roots */
-		file_litter(c, n, 1, bc, bn);
-		for (k = 0; k < 3; k++) { c[k] = LD(k, 4, 0); n[k] = LD(k, 4, 1); }	/* BG CWD */
-		file_litter(c, n, 0, bc, bn);
+		{	/* slash_resp: respired share of today's CWD fragments (C only) */
+			double fr = 0.0, fs, r;
+			for (k = 0; k < 3; k++) fr += LD(k, 2, 0) + LD(k, 4, 0);
+			fs = slash_share(site, fr / 1000.0);
+			for (k = 0; k < 3; k++) { c[k] = LD(k, 2, 0); n[k] = LD(k, 2, 1); }	/* AG CWD */
+			for (k = 0, r = 0.0; k < 3; k++) { r += fs * c[k]; c[k] *= 1.0 - fs; }
+			site_wresp[site - 1][0] += r / 1000.0;
+			tot_slresp += patch[0].area * r / 1000.0;
+			file_litter(c, n, 0, sc, sn);
+			for (k = 0; k < 3; k++) { c[k] = LD(k, 3, 0); n[k] = LD(k, 3, 1); }	/* fine roots */
+			file_litter(c, n, 1, bc, bn);
+			for (k = 0; k < 3; k++) { c[k] = LD(k, 4, 0); n[k] = LD(k, 4, 1); }	/* BG CWD */
+			for (k = 0, r = 0.0; k < 3; k++) { r += fs * c[k]; c[k] *= 1.0 - fs; }
+			site_wresp[site - 1][2] += r / 1000.0;
+			tot_slresp += patch[0].area * r / 1000.0;
+			if (fs > 0.0) tot_slfrag += patch[0].area * fr / 1000.0;
+			file_litter(c, n, 0, bc, bn);
+		}
 #undef LD
 		ld_c3 += patch[0].area * (patch[0].litter_cs.litr3c + patch[0].litter_cs.litr3c_bg - l3) * 1000.0;
 		ld_c += patch[0].area * (o[0].lit_c_lab + o[0].lit_c_cel + o[0].lit_c_lig);
@@ -380,22 +452,32 @@ static void fates_litter_and_budget(struct patch_object *patch, int site, double
 	patch[0].litter_ns.litr4n_bg += o[0].lb_n_lig / 1000.0;
 	}
 	split_err_max = max(split_err_max, o[0].lit_split_err);
-	if (command_line_wood_resp > 0.0) {
+	if ((command_line_wood_resp > 0.0) || (mgmt_host_on && !litter_direct)) {
 		/* wood decay (-demog_wood_resp): fungi respire this fraction of the C of today's
 		   CWD fragments (above + below ground) instead of it entering RHESSys's cellulose /
-		   lignin litter; all the wood N still enters, so the litter that does is N-richer */
-		double src[10], *w = site_wresp[site - 1], f = command_line_wood_resp;
+		   lignin litter; all the wood N still enters, so the litter that does is N-richer.
+		   Without -demog_litter_direct the management slash_resp share is taken here too. */
+		double src[10], x[4], *w = site_wresp[site - 1], f = command_line_wood_resp;
 		veg_litter_src(&site, src);		/* gC/m2/day; [2] AG CWD, [4] BG CWD */
-		w[0] = f * src[2] * cwd_frac[0] / 1000.0;
-		w[1] = f * src[2] * cwd_frac[1] / 1000.0;
-		w[2] = f * src[4] * cwd_frac[0] / 1000.0;
-		w[3] = f * src[4] * cwd_frac[1] / 1000.0;
-		patch[0].litter_cs.litr2c -= w[0];
-		patch[0].litter_cs.litr4c -= w[1];
-		patch[0].litter_cs.litr2c_bg -= w[2];
-		patch[0].litter_cs.litr4c_bg -= w[3];
-		tot_wresp += patch[0].area * (w[0] + w[1] + w[2] + w[3]);
-		tot_wood += patch[0].area * (src[2] + src[4]) / 1000.0;
+		if (!litter_direct) {
+			double fs = slash_share(site, (src[2] + src[4]) / 1000.0);
+			if (fs > 0.0) tot_slfrag += patch[0].area * (src[2] + src[4]) / 1000.0;
+			tot_slresp += patch[0].area * fs * (src[2] + src[4]) / 1000.0;
+			f += fs;
+		}
+		x[0] = f * src[2] * cwd_frac[0] / 1000.0;
+		x[1] = f * src[2] * cwd_frac[1] / 1000.0;
+		x[2] = f * src[4] * cwd_frac[0] / 1000.0;
+		x[3] = f * src[4] * cwd_frac[1] / 1000.0;
+		patch[0].litter_cs.litr2c -= x[0];
+		patch[0].litter_cs.litr4c -= x[1];
+		patch[0].litter_cs.litr2c_bg -= x[2];
+		patch[0].litter_cs.litr4c_bg -= x[3];
+		w[0] += x[0]; w[1] += x[1]; w[2] += x[2]; w[3] += x[3];
+		if (command_line_wood_resp > 0.0) {
+			tot_wresp += patch[0].area * (x[0] + x[1] + x[2] + x[3]) * command_line_wood_resp / f;
+			tot_wood += patch[0].area * (src[2] + src[4]) / 1000.0;
+		}
 	}
 	/* root efflux -> below-ground labile litter, where FATES meant to put it */
 	patch[0].litter_cs.litr1c_bg += o[0].efflux_c / 1000.0;
@@ -648,17 +730,82 @@ void veg_host_nuptake(struct patch_object *patch, struct command_line_object *co
 /*--------------------------------------------------------------------------*/
 static long nn_days = 0;
 static double nn_prio_sum = 0.0, nn_up_sum = 0.0;
+/* -demog_ncomp tallies (site-days, kgN/m2 summed over site-days) */
+static long nc_days = 0, nc_lim_days = 0;
+static double nc_bid_sum = 0.0, nc_claim_sum = 0.0, nc_share_sum = 0.0, nc_up_sum = 0.0, nc_held_sum = 0.0, nc_immob_sum = 0.0, nc_pimmob_sum = 0.0;
 int veg_host_sminn_competition(struct patch_object *patch, struct command_line_object *command_line)
 {
 	int site;
 	double need, claim, sum_avail, perc, avail_p, prio, rem, avail2, sumd, immob_in, up2, act_immob;
 	struct ndayflux_patch_struct *ndf = &(patch[0].ndf);
 	struct soil_n_object *ns = &(patch[0].soil_ns);
+	/*----------------------------------------------------------------------*/
+	/* -demog_ncomp <mult> (mode 3; user 2026-11-17): competition-only plant */
+	/* N demand. Same pools, root-zone access and proportional split as     */
+	/* resolve_sminn_competition, but the plants' weight in the split is    */
+	/* mult x the FATES claim (legacy plants bid ~3x what they take). Plants */
+	/* take at most their real claim; the rest of their share is NOT given  */
+	/* to the microbes and stays in the soil mineral pools. Immobilization  */
+	/* (fract_potential_immob) is limited as in RHESSys, so decomposition is */
+	/* N-limited as in legacy.                                              */
+	/*----------------------------------------------------------------------*/
+	/* -demog_ncomp_need <mult> (2026-11-18, user: test option 1 as the legacy comparison): the plants' weight is mult x the
+	   potential growth N need (potential C gain x production-weighted tissue N:C, as legacy's plant_potential_ndemand)
+	   instead of a multiple of the root-capacity claim; uptake still <= claim */
+	if ((host_mode == 3) && !command_line[0].demog_nneed && ((command_line[0].demog_ncomp > 1.0) || (command_line[0].demog_ncomp_need > 0.0))) {
+		double comp, share, up;
+		site = find_site(patch);
+		if (site == 0)
+			return(0);
+		claim = max(ndf->plant_potential_ndemand, 0.0);
+		if (command_line[0].demog_ncomp_need > 0.0) {
+			need = -1.0;
+			veg_site_nneed(&site, &need);		/* kgN/m2/day, production-weighted */
+			comp = command_line[0].demog_ncomp_need * max(need, 0.0);
+			nc_bid_sum += comp;
+		}
+		else
+			comp = command_line[0].demog_ncomp * claim;
+		sum_avail = max(ns->sminn + ns->nitrate + ndf->mineralized, 0.0);
+		perc = (1.0 - exp(-patch[0].soil_defaults[0][0].N_decay_rate * patch[0].rootzone.depth)) /
+			(1.0 - exp(-patch[0].soil_defaults[0][0].N_decay_rate * patch[0].soil_defaults[0][0].active_zone_z));
+		perc = min(perc, 1.0);
+		if (patch[0].rootzone.depth > ZERO)
+			perc = max(0.1, perc);
+		avail_p = perc * sum_avail;
+		sumd = comp + ndf->potential_immob;
+		nc_days++; nc_claim_sum += claim; nc_pimmob_sum += max(ndf->potential_immob, 0.0);
+		if ((sumd <= ZERO) || (sumd <= avail_p)) {
+			ns->nlimit = 0;
+			ns->fract_potential_immob = 1.0;
+			ns->fract_potential_uptake = 1.0;
+			ndf->plant_avail_uptake = claim;
+			nc_share_sum += claim; nc_up_sum += claim; nc_immob_sum += max(ndf->potential_immob, 0.0);
+		}
+		else {
+			ns->nlimit = 1;
+			immob_in = avail_p * ndf->potential_immob / sumd;
+			share = avail_p - immob_in;
+			up = max(0.0, min(claim, share));
+			if (ndf->potential_immob == 0)
+				ns->fract_potential_immob = 0.0;
+			else {
+				act_immob = immob_in + sum_avail - avail_p;
+				ns->fract_potential_immob = min(1.0, act_immob / ndf->potential_immob);
+			}
+			ndf->plant_avail_uptake = up;
+			ns->fract_potential_uptake = (claim > 0.0) ? up / claim : 0.0;
+			nc_lim_days++; nc_share_sum += share; nc_up_sum += up; nc_held_sum += max(share - up, 0.0);
+			nc_immob_sum += max(ns->fract_potential_immob * ndf->potential_immob, 0.0);
+		}
+		return(1);
+	}
 	if ((host_mode != 3) || !command_line[0].demog_nneed)
 		return(0);
 	site = find_site(patch);
 	if (site == 0)
 		return(0);
+	need = 0.0;
 	veg_site_nneed(&site, &need);				/* kgN/m2/day */
 	need = max(need, 0.0);
 	claim = max(ndf->plant_potential_ndemand, need);	/* RD claim, kgN/m2/day */
@@ -769,6 +916,12 @@ static void soil_bc(struct patch_object *patch, int site, struct veg_bc *bc,
 	soil_adaptor_profile(&par, &st, n, zi, out);
 	bc[0].nlevsoil = n;
 	bc[0].max_rooting_depth_index = n;	/* soil_depth is the bedrock */
+	if (host_rootcap) {	/* -demog_rootcap: only the layers above the RHESSys root zone depth */
+		int nr = 0;
+		for (j = 1; j <= n; j++)
+			if (zi[j] <= patch[0].rootzone.depth + 1.0e-3) nr = j;
+		bc[0].max_rooting_depth_index = max(nr, 1);
+	}
 	bc[0].w_scalar = patch[0].cdf.decomp_w_scalar;	/* from patch_daily_I (today) */
 	bc[0].t_scalar = patch[0].cdf.decomp_t_scalar;
 	bc[0].zi[0] = zi[0];
@@ -997,6 +1150,26 @@ void veg_host_write_restart(const char *statefile)
 	fwrite("NFUN0001", 1, 8, f);
 	for (s = 0; s < nsites; s++)
 		fwrite(&site_navail[s], sizeof(double), 1, f);
+	/* management slash tracker and stump root reserves */
+	fwrite("MGMT0001", 1, 8, f);
+	for (s = 0; s < nsites; s++) {
+		int si = s + 1, zero = 0;
+		double v[64];
+		memset(v, 0, sizeof(v));
+		veg_mgmt_rsv(&si, &zero, v);
+		fwrite(&site_slash[s], sizeof(double), 1, f);
+		fwrite(&site_slash_f[s], sizeof(double), 1, f);
+		fwrite(v, sizeof(double), 64, f);
+	}
+	/* management stump roots (stump_roots) */
+	fwrite("MGMT0002", 1, 8, f);
+	for (s = 0; s < nsites; s++) {
+		int si = s + 1, zero = 0;
+		double v[82];
+		memset(v, 0, sizeof(v));
+		veg_mgmt_sroot(&si, &zero, v);
+		fwrite(v, sizeof(double), 82, f);
+	}
 	fclose(f);
 	fprintf(stderr, "FATES host: restart written: %s.fates(+_host)\n", statefile);
 }
@@ -1066,10 +1239,29 @@ static void read_host_restart(const char *file)
 				for (s = 0; s < nsites; s++)
 					if (fread(&site_amfrac[s], sizeof(double), 1, f) != 1)
 						site_amfrac[s] = 0.0;
-				if ((fread(tag, 1, 8, f) == 8) && (memcmp(tag, "NFUN0001", 8) == 0))
+				if ((fread(tag, 1, 8, f) == 8) && (memcmp(tag, "NFUN0001", 8) == 0)) {
 					for (s = 0; s < nsites; s++)
 						if (fread(&site_navail[s], sizeof(double), 1, f) != 1)
 							site_navail[s] = 0.0;
+					if ((fread(tag, 1, 8, f) == 8) && (memcmp(tag, "MGMT0001", 8) == 0)) {
+						for (s = 0; s < nsites; s++)
+							if ((fread(&site_slash[s], sizeof(double), 1, f) != 1)
+							    || (fread(&site_slash_f[s], sizeof(double), 1, f) != 1)
+							    || (fread(site_rsv[s], sizeof(double), 64, f) != 64)) {
+								fprintf(stderr, "FATAL ERROR: FATES host restart %s: truncated MGMT block\n", file);
+								exit(EXIT_FAILURE);
+							}
+						rsv_restored = 1;
+						if ((fread(tag, 1, 8, f) == 8) && (memcmp(tag, "MGMT0002", 8) == 0)) {
+							for (s = 0; s < nsites; s++)
+								if (fread(site_sroot[s], sizeof(double), 82, f) != 82) {
+									fprintf(stderr, "FATAL ERROR: FATES host restart %s: truncated MGMT0002 block\n", file);
+									exit(EXIT_FAILURE);
+								}
+							sroot_restored = 1;
+						}
+					}
+				}
 			}
 		}
 	}
@@ -1349,6 +1541,12 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 			fprintf(stderr, "FATES host: day-length factor on photosynthetic capacity (-demog_dayl)\n");
 		if (command_line[0].demog_wetcanopy)
 			fprintf(stderr, "FATES host: transpiration excludes the wet-canopy drying time (-demog_wetcanopy)\n");
+		host_rootcap = command_line[0].demog_rootcap;
+		host_rootdyn = command_line[0].demog_rootdyn;
+		if (host_rootdyn)
+			fprintf(stderr, "FATES host: root depth from FATES site root C with the legacy update_rooting_depth equation (-demog_rootdyn)\n");
+		if (host_rootcap)
+			fprintf(stderr, "FATES host: FATES roots limited to the RHESSys root zone (-demog_rootcap)\n");
 		veg_set_nvcmax(&command_line[0].demog_nvcmax);
 		if (command_line[0].demog_nvcmax > 0.0)
 			fprintf(stderr, "FATES host: Vcmax25/Jmax25/TPU25 x leaf N:C / target, floor %.3g (-demog_nvcmax)\n", command_line[0].demog_nvcmax);
@@ -1386,7 +1584,19 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		&nsites, &command_line[0].demog_restart);
 	{
 		int mode = command_line[0].demog_nneed + 2 * command_line[0].demog_nstore_reg + 4 * command_line[0].demog_ncap +
-			8 * (command_line[0].demog_nsplit == 1) + 16 * (command_line[0].demog_nsplit == 2);
+			8 * (command_line[0].demog_nsplit == 1) + 16 * (command_line[0].demog_nsplit == 2) +
+			32 * command_line[0].demog_nprod + 64 * command_line[0].demog_nlegacy;
+		if (command_line[0].demog_nlegacy) {
+			if (command_line[0].demog_nneed || command_line[0].demog_nstore_reg || command_line[0].demog_ncap ||
+			    (command_line[0].demog_ncomp > 1.0) || (command_line[0].demog_ncomp_need > 0.0)) {
+				fprintf(stderr, "FATES host: -demog_nlegacy cannot be combined with -demog_nneed / nstore_reg / ncap / ncomp / ncomp_need\n");
+				exit(EXIT_FAILURE);
+			}
+			fprintf(stderr, "FATES host: plant N claim = potential growth N need + N store refill, no root capacity; "
+				"proportional split with immobilization (-demog_nlegacy)\n");
+		}
+		if (command_line[0].demog_nprod)
+			fprintf(stderr, "FATES host: growth N need uses the N:C of the latest daily allocation (-demog_nprod)\n");
 		veg_set_ndemand(&mode, &command_line[0].demog_ncap_mult);
 	}
 	command_line_wood_resp = (command_line[0].demog_flag == 3) ? command_line[0].demog_wood_resp : 0.0;
@@ -1438,13 +1648,18 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 	site_nprev = (double *) calloc(nsites, sizeof(double));
 	site_legacy0 = (double *) calloc(nsites, sizeof(double));
 	site_wresp = calloc(nsites, sizeof(*site_wresp));
+	site_slash = (double *) calloc(nsites, sizeof(double));
+	site_slash_f = (double *) calloc(nsites, sizeof(double));
+	site_rsv = calloc(nsites, sizeof(*site_rsv));
+	site_sroot = calloc(nsites, sizeof(*site_sroot));
 	for (s = 0; s < nsites; s++) {
 		site_nprev[s] = -1.0;
 		site_legacy0[s] = -1.0;
 	}
 	if ((site_navail == NULL) || (nu_yr == NULL) || (site_amboost == NULL) || (site_amfrac == NULL) || (nf_dem_yr == NULL) || (nf_n_yr == NULL) || (site_mine == NULL) || (nm_dem_yr == NULL) || (nm_n_yr == NULL) || (nm_c_yr == NULL) || (nm_som_n == NULL)
 	    || (site_out == NULL) || (site_tf == NULL) || (site_tleg == NULL) || (site_nh4 == NULL)
-	    || (site_no3 == NULL) || (site_nprev == NULL) || (site_legacy0 == NULL) || (site_wresp == NULL)) {
+	    || (site_no3 == NULL) || (site_nprev == NULL) || (site_legacy0 == NULL) || (site_wresp == NULL)
+	    || (site_slash == NULL) || (site_slash_f == NULL) || (site_rsv == NULL) || (site_sroot == NULL)) {
 		fprintf(stderr, "FATAL ERROR: veg_host_init: out of memory\n");
 		exit(EXIT_FAILURE);
 	}
@@ -1479,6 +1694,23 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 	if (command_line[0].demog_flag == 3) {
 		size_t ml = strlen(command_line[0].fates_mgmtfile);
 		veg_mgmt_init(command_line[0].fates_mgmtfile, &ml, &nsites, site_pid, site_zid, site_hid);
+		mgmt_host_on = (ml > 0);
+		if (mgmt_host_on && (command_line_wood_resp <= 0.0))
+			veg_cwd_frac(cwd_frac);
+		if (rsv_restored) {
+			int one = 1;
+			for (s = 0; s < nsites; s++) {
+				int si = s + 1;
+				veg_mgmt_rsv(&si, &one, site_rsv[s]);
+			}
+		}
+		if (sroot_restored) {
+			int one = 1;
+			for (s = 0; s < nsites; s++) {
+				int si = s + 1;
+				veg_mgmt_sroot(&si, &one, site_sroot[s]);
+			}
+		}
 	}
 
 	/*--- diagnostics: pick the patch before sorting the map ---*/
@@ -2144,7 +2376,7 @@ void veg_host_daily_end(struct zone_object *zone, struct patch_object *patch,
 		return;
 	o = &site_out[site - 1];
 
-	if (command_line_wood_resp > 0.0) {
+	if ((command_line_wood_resp > 0.0) || mgmt_host_on) {
 		/* wood-decay respiration -> today's litter heterotrophic respiration (after
 		   update_decomp has set the decomposition fluxes, before output) */
 		double *w = site_wresp[site - 1];
@@ -2246,6 +2478,20 @@ void veg_host_finish(struct command_line_object *command_line)
 			"respired (site-area-weighted, whole run)\n", command_line_wood_resp,
 			tot_area_days ? tot_wresp / (tot_area_days / max(nb_n / (double) max(nsites, 1), 1.0)) : 0.0,
 			tot_area_days ? tot_wood / (tot_area_days / max(nb_n / (double) max(nsites, 1), 1.0)) : 0.0);
+	if (tot_slfrag > 0.0)
+		fprintf(stderr, "FATES host management slash_resp: %.3f kgC/m2 of slash CWD fragments respired (of %.3f kgC/m2 of "
+			"CWD fragments while slash was on site; area sums over sites)\n", tot_slresp, tot_slfrag);
+	if ((command_line[0].demog_flag == 3) && !command_line[0].demog_nneed && (command_line[0].demog_ncomp_need > 0.0))
+		fprintf(stderr, "FATES host growth-need competition bid (-demog_ncomp_need %.2f): bid %.5f gN/m2/day (site mean)\n",
+			command_line[0].demog_ncomp_need, nc_days ? 1000.0 * nc_bid_sum / nc_days : 0.0);
+	if ((command_line[0].demog_flag == 3) && !command_line[0].demog_nneed && ((command_line[0].demog_ncomp > 1.0) || (command_line[0].demog_ncomp_need > 0.0)))
+		fprintf(stderr, "FATES host competition-only plant N demand (-demog_ncomp %.2f): %ld site-days, N-limited %.3f; "
+			"site means gN/m2/day: claim %.5f, plant share %.5f, uptake %.5f, share left in soil %.5f, "
+			"potential immobilization %.5f, immobilization allowed %.5f\n", command_line[0].demog_ncomp, nc_days,
+			nc_days ? nc_lim_days / (double) nc_days : 0.0, nc_days ? 1000.0 * nc_claim_sum / nc_days : 0.0,
+			nc_days ? 1000.0 * nc_share_sum / nc_days : 0.0, nc_days ? 1000.0 * nc_up_sum / nc_days : 0.0,
+			nc_days ? 1000.0 * nc_held_sum / nc_days : 0.0, nc_days ? 1000.0 * nc_pimmob_sum / nc_days : 0.0,
+			nc_days ? 1000.0 * nc_immob_sum / nc_days : 0.0);
 	if ((command_line[0].demog_flag == 3) && command_line[0].demog_nneed)
 		fprintf(stderr, "FATES host plant-priority N (-demog_nneed): %ld site-days, growth-need priority "
 			"%.4f of %.4f gN/m2/day granted (site means)\n", nn_days,
@@ -2325,4 +2571,5 @@ void veg_host_finish(struct command_line_object *command_line)
 	free(site_navail); free(nu_yr); site_navail = nu_yr = NULL;
 	site_nh4 = site_no3 = site_nprev = site_legacy0 = NULL;
 	free(site_wresp); site_wresp = NULL;
+	free(site_slash); site_slash = NULL; free(site_slash_f); site_slash_f = NULL; free(site_rsv); site_rsv = NULL; free(site_sroot); site_sroot = NULL;
 }

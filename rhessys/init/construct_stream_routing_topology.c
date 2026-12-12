@@ -172,6 +172,11 @@ struct stream_list_object construct_stream_routing_topology(
 		stream_network_ini[i].stream_CO2=0.0; stream_network_ini[i].stream_denitrif=0.0; stream_network_ini[i].stream_nitrif=0.0;
 		stream_network_ini[i].Bed_mic_C=0.0; stream_network_ini[i].Bed_N_mineral=0.0;
 		stream_network_ini[i].Bed_N_immob=0.0; stream_network_ini[i].Bed_N_limit=1.0;
+		stream_network_ini[i].light_surf=0.0; stream_network_ini[i].Kdown_open=0.0;
+		stream_network_ini[i].alg_C=0.0; stream_network_ini[i].alg_N=0.0;
+		stream_network_ini[i].alg_GPP=0.0; stream_network_ini[i].alg_N_uptake=0.0; stream_network_ini[i].alg_resp=0.0;
+		stream_network_ini[i].alg_death_C=0.0; stream_network_ini[i].alg_scour_C=0.0;
+		stream_network_ini[i].alg_PAR=0.0; stream_network_ini[i].alg_fL=0.0; stream_network_ini[i].alg_fN=0.0;
 		/* stream temperature (-strtemp): cold start, overwritten from the state file */
 		{
 			struct stream_temp_defaults *tp = command_line[0].stream_temp;

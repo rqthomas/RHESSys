@@ -140,6 +140,14 @@ void	output_stream_routing(
 			stream_network[0].H_sw, stream_network[0].H_lw, stream_network[0].H_evap,
 			stream_network[0].H_sens,
 			stream_network[0].Q_lat_gw, stream_network[0].Q_lat_sub);
+	/* benthic algae (-strbgc with stream_alg_Pmax > 0): kg, kg/day, mol/m2/day, 0-1 */
+	if ((command_line[0].stream_bgc_flag == 1) && (command_line[0].stream_bgc != NULL) && (command_line[0].stream_bgc->alg_Pmax > 0.0))
+		fprintf(outfile, " %e %e %e %e %e %e %e %f %f %f %f",
+			stream_network[0].alg_C, stream_network[0].alg_N,
+			stream_network[0].alg_GPP, stream_network[0].alg_N_uptake, stream_network[0].alg_resp,
+			stream_network[0].alg_death_C, stream_network[0].alg_scour_C,
+			stream_network[0].alg_PAR, stream_network[0].alg_fL, stream_network[0].alg_fN,
+			stream_network[0].light_surf);
 	fprintf(outfile, "\n");
 	return;
 } /*end output_stream_routing*/

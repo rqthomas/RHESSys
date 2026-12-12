@@ -75,6 +75,10 @@ void	output_stream_routing_state(
 			fprintf(outfile, "\n   %d %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g %.17g", reach->reach_ID,
 				reach->benthic_POC, reach->benthic_PON, reach->wc_NO3, reach->wc_NH4,
 				reach->wc_DON, reach->wc_DOC, reach->wc_POC, reach->wc_PON, reach->wc_DONr, reach->wc_DOCr, reach->lag_water);
+			/* benthic algae (stream_alg_Pmax > 0): appended only when the reach holds algae, so states
+			   from runs without algae are unchanged */
+			if ((reach->alg_C > 0.0) || (reach->alg_N > 0.0))
+				fprintf(outfile, " %.17g %.17g", reach->alg_C, reach->alg_N);
 		}
 	}
 	/* stream temperature (-strtemp only): reach_ID T_mean T_gw_mem T_sub_mem; the restart

@@ -25,7 +25,7 @@ module rhessys_fates
                                     InitTimeAveragingGlobals
    use FatesConstantsMod,    only : ievergreen, pi_const, tfrz_const => t_water_freeze_k_1atm
    use FatesConstantsMod,    only : itrue, ifalse, default_regeneration, TRS_regeneration, &
-                                    lmrmodel_ryan_1991, cstarvation_model_lin
+                                    lmrmodel_ryan_1991, lmrmodel_atkin_etal_2017, cstarvation_model_lin
    use PRTGenericMod,        only : carbon_only
    use FatesRadiationMemMod, only : norman_solver
    use LeafBiophysicsMod,    only : FvCB1980
@@ -50,6 +50,7 @@ module rhessys_fates
    use PRTGenericMod,        only : leaf_organ, fnrt_organ, carbon12_element, &
                                     carbon_nitrogen_phosphorus
    use PRTGenericMod,        only : sapw_organ, struct_organ, store_organ, repro_organ, nitrogen_element
+   use PRTGenericMod,        only : prt_global
    use PRTAllometricCNPMod,  only : stoich_growth_min, stoich_max
    use FatesInterfaceTypesMod,only: hlm_current_year, hlm_current_month
    use FatesInterfaceTypesMod,only: fates_dispersal_cadence_daily
@@ -65,7 +66,8 @@ module rhessys_fates
    use EDLoggingMortalityMod, only : host_leaf_export_frac, host_leaf_export   ! local FATES patch
    use EDLoggingMortalityMod, only : host_litter_passthrough                    ! local FATES patch
    use EDTypesMod,           only : area_inv
-   use rhessys_fates_mgmt,   only : mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_summary
+   use rhessys_fates_mgmt,   only : mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_summary, mgmt_slash, mgmt_rsv, &
+                                   mgmt_sroot, mgmt_sr_divert, mgmt_sr_claim
    use FatesPatchMod,        only : fates_patch_type
    use FatesCohortMod,       only : fates_cohort_type
    use shr_kind_mod,         only : r8 => shr_kind_r8
@@ -131,6 +133,9 @@ module rhessys_fates
       real(c_double) :: n_am_demand, n_am_recv
       real(c_double) :: n_sub
       real(c_double) :: sub_gc(VEG_NSUB_MAX), sub_swabs(VEG_NSUB_MAX), sub_t(VEG_NSUB_MAX), sub_vpd(VEG_NSUB_MAX)
+      ! -demog_rootdyn: site root C (fine root + belowground sapwood and structure of all cohorts,
+      ! kgC/m2), the FATES counterpart of legacy frootc + live_crootc + dead_crootc
+      real(c_double) :: rootc_m2
    end type veg_out_t
 
    type, bind(C) :: veg_time_t
@@ -176,6 +181,12 @@ module rhessys_fates
    !       still limits sparse stands; a mature stand no longer claims N it cannot use, so
    !       decomposers are not starved of mineral N (litter build-up in mode 3).
    integer, save :: ndemand_mode = 0
+   ! -demog_nlegacy (mode bit 7, value 64; 2026-12-10, user: "Do step 2"): legacy-RHESSys-like plant N demand. Each
+   ! cohort claims its potential growth N need (n_need, as legacy's compute_potential_N_uptake: available C x N:C of
+   ! growth) plus refilling its N store to target over ncap_refill_days, with no fine-root capacity term; the host
+   ! splits mineral N between plants and immobilization in proportion to demand (resolve_sminn_competition, as
+   ! legacy). Overrides the other claim bits. Plant response to the granted N stays FATES's own (PARTEH).
+   logical, save :: nlegacy = .false.
    ! -demog_nsplit (mode bit 4, value 8): the granted plant N is shared among cohorts by max(claim, potential
    ! growth N need) instead of the claim alone; the site claim on soil N (out%ncap) is unchanged, so total plant
    ! uptake still comes from RHESSys's plant-microbe competition. Gives gap saplings, whose C gain per fine-root C
@@ -184,6 +195,13 @@ module rhessys_fates
    ! -demog_nsplit 2 (mode bit 5, value 16): share by min(claim, growth N need) instead - no cohort weighted above
    ! its root capacity; cohorts that cannot use N (C-limited) give up share (2026-11-03, after ns1's shrub takeover)
    logical, save :: nsplit_min = .false.
+   ! -demog_nprod (mode bit 6, value 32): the growth N need uses the N:C of what the cohort is building, not of
+   ! its standing biomass: tissue N:C weighted by the cohort's latest daily FATES allocation to each organ
+   ! (prt net_alloc, positive parts; leaf, fine root, sapwood, structure at target stoichiometry; C put into
+   ! the C store counts with N:C 0). Standing biomass is mostly wood (sapwood N:C ~0, structure 0.0047), new
+   ! growth about half leaf + fine root, so the stock weighting under-states the need ~3x; and in lean years
+   ! C refilling the C store needs no N. Falls back to stock weighting when nothing was allocated (2026-11-14).
+   logical, save :: nprod_need = .false.
    integer, save :: stomatal_model_sel = 1   ! 1 = Ball-Berry (default), 2 = Medlyn (-demog_medlyn); set before init
    integer, save :: regen_model_sel = default_regeneration   ! or TRS_regeneration (-demog_trs); set before init
    integer, save :: coage_sel = 0            ! 1 = cohort age tracking (-demog_coage); set before init
@@ -202,7 +220,11 @@ module rhessys_fates
    real(r8), allocatable, save :: disp_area(:)                       ! site area (m2)
    real(r8), allocatable, save :: disp_tot(:,:)                      ! (1 out, 2 in, 3 lost; pft) kgC this year
    integer, save :: disp_year = -1
-   real(r8), parameter :: ncap_refill_days = 30.0_r8
+   ! store refill time (days) in the -demog_ncap / -demog_nlegacy claims; env RHESSYS_FATES_NREFILL_DAYS (2026-12-10), default 30
+   real(r8), save :: ncap_refill_days = 30.0_r8
+   ! refill the store toward FATES's overflow level (stoich_max = target x (1 + fates_cnp_store_ovrflw_frac)) instead of its
+   ! minimum target, so FATES banks N over summer like legacy's storage growth; env RHESSYS_FATES_NREFILL_MAX=1 (2026-12-10)
+   logical, save :: nrefill_max = .false.
    real(r8), save :: ncap_mult = 1.0_r8      ! -demog_ncap multiplier on the need
    ! -demog_nmine: C-paid N acquisition. Mining PFTs (bit k-1 of nmine_mask = PFT k) turn their
    ! excess respiration (C that N shortage kept from growth) into a demand for soil organic N at
@@ -283,6 +305,15 @@ module rhessys_fates
    character(len=1024), save :: cbm_file = ''
    real(r8), allocatable, save :: cbm_acc(:,:,:,:,:)   ! (4, month, pft, layer, site)
    integer, allocatable, save :: cbm_nd(:)             ! days per month accumulated
+   ! N store budget (<output prefix>_fates_nstore.csv; env RHESSYS_FATES_NSTORE=1 together with RHESSYS_FATES_REGEN; output
+   ! only, 2026-11-14): per site x PFT x canopy layer x month, cohorts not new today, gN/m2/month: uptake (daily_n_gain, incl.
+   ! fixation), retranslocation into the store (organ N turnover x r/(1-r)), efflux, net allocation to leaf / fine root / wood
+   ! (sapwood + structure) / repro (state change + turnover + retranslocation; negative = net transfer out, e.g. the l2fr
+   ! fine-root -> store move), store N turnover, store change (val - val0) and the closure residual; monthly means (gN/m2) of
+   ! store N, store target, leaf N; biomass-weighted shares of C-limited (cnp_limiter 1) and N-limited (2) days.
+   character(len=1024), save :: nsb_file = ''
+   integer, parameter :: nnsb = 17
+   real(r8), allocatable, save :: nsb_acc(:,:,:,:,:)   ! (nnsb, month, pft, layer, site)
    logical, save :: mort_first = .true.
    integer, save :: mort_year = -1, mort_ndays = 0
    real(r8), allocatable, save :: mort_acc(:,:,:)      ! (nmd, pft, layer)
@@ -329,6 +360,7 @@ contains
 subroutine rhessys_veg_init(c_paramfile, pf_len, c_invfile, inv_len, c_logfile, log_len, &
                             nlevsoil, nlevdecomp, demog_flag, nsites, is_restart) &
                             bind(C, name=_VEG_INIT)
+   character(len=16) :: lmrev
    character(kind=c_char), intent(in) :: c_paramfile(*)
    integer(c_size_t),      intent(in) :: pf_len
    character(kind=c_char), intent(in) :: c_invfile(*)
@@ -372,6 +404,8 @@ subroutine rhessys_veg_init(c_paramfile, pf_len, c_invfile, inv_len, c_logfile, 
          regen_file = logfile(1:i-1)//'_fates_regen.csv'
          cb_file = logfile(1:i-1)//'_fates_cbudget.csv'
          cbm_file = logfile(1:i-1)//'_fates_cbmonth.csv'
+         call get_environment_variable('RHESSYS_FATES_NSTORE', envval)
+         if (len_trim(envval) > 0 .and. trim(envval) /= '0') nsb_file = logfile(1:i-1)//'_fates_nstore.csv'
       end if
    else
       mort_file = trim(logfile)//'_mort.csv'
@@ -459,7 +493,16 @@ subroutine rhessys_veg_init(c_paramfile, pf_len, c_invfile, inv_len, c_logfile, 
    call set_fates_ctrlparms('use_daylength_factor_switch', ival=merge(itrue, ifalse, dayl_sel == 1))  ! -demog_dayl; bc_in dayl_factor = (dayl/dayl_max)^2
    call set_fates_ctrlparms('stomatal_model',          ival=stomatal_model_sel)  ! Ball-Berry, or Medlyn (-demog_medlyn)
    call set_fates_ctrlparms('stomatal_assim_model',    ival=net_assim_model)
-   call set_fates_ctrlparms('maintresp_leaf_model',    ival=lmrmodel_ryan_1991)
+   ! RHESSYS_FATES_LMR_MODEL=atkin (2026-11-13, staged calibration): Atkin et al. 2017 leaf dark respiration, whose decline
+   ! with canopy depth is set separately (fates_maintresp_leaf_vert_scaler_coeff1/2) from the leaf-N / vcmax profile.
+   ! Unset: Ryan 1991 (leaf MR follows the leaf-N profile), as before.
+   call get_environment_variable('RHESSYS_FATES_LMR_MODEL', lmrev)
+   if (trim(lmrev) == 'atkin') then
+      call set_fates_ctrlparms('maintresp_leaf_model',    ival=lmrmodel_atkin_etal_2017)
+      write(*,*) 'FATES host: leaf maintenance respiration = Atkin et al. 2017 (RHESSYS_FATES_LMR_MODEL)'
+   else
+      call set_fates_ctrlparms('maintresp_leaf_model',    ival=lmrmodel_ryan_1991)
+   end if
    call set_fates_ctrlparms('mort_cstarvation_model',  ival=cstarvation_model_lin)
    call set_fates_ctrlparms('regeneration_model',      ival=regen_model_sel)  ! default, or TRS (-demog_trs)
    call set_fates_ctrlparms('radiation_model',         ival=norman_solver)
@@ -636,8 +679,9 @@ subroutine sample_site(s, out, with_fluxes)
    integer  :: ifp, ib
    real(r8) :: w, rb
 
-   real(r8) :: tot, bio, lit, seed, wl, wl_evg
+   real(r8) :: tot, bio, lit, seed, wl, wl_evg, rc
    wl = 0.0_r8; wl_evg = 0.0_r8
+   out%rootc_m2 = 0.0_r8
    out%npatches = 0; out%ncohorts = 0
    out%tlai = 0; out%elai = 0; out%tsai = 0; out%htop = 0
    if (with_fluxes) then
@@ -656,6 +700,13 @@ subroutine sample_site(s, out, with_fluxes)
          ccohort => cpatch%tallest
          do while (associated(ccohort))
             out%ncohorts = out%ncohorts + 1
+            if (ccohort%n > 0.0_r8) then
+               rc = ccohort%prt%GetState(fnrt_organ, carbon12_element) + &
+                    (1.0_r8 - prt_params%allom_agb_frac(ccohort%pft)) * &
+                    (ccohort%prt%GetState(sapw_organ, carbon12_element) + &
+                     ccohort%prt%GetState(struct_organ, carbon12_element))
+               out%rootc_m2 = out%rootc_m2 + rc * ccohort%n * area_inv
+            end if
             ! leaf area ~ leaf C x SLA (top), by leaf habit
             w = ccohort%prt%GetState(leaf_organ, carbon12_element) * ccohort%n * &
                 prt_params%slatop(ccohort%pft)
@@ -890,9 +941,25 @@ subroutine rhessys_veg_set_bc(site, bc, n_bad) bind(C, name=_VEG_SET_BC)
    type(veg_bc_t), intent(in)  :: bc
    integer(c_int), intent(out) :: n_bad
    integer :: n, j, ib
+   ! RHESSYS_FATES_NO_WSTRESS=1 (2026-11-13, staged calibration level 1): FATES sees moist soil (matric potential
+   ! -1000 mm, wetter than every PFT's fates_nonhydro_smpso; liquid water >= half the effective porosity), so its
+   ! btran is 1 and there is no water-stress limitation of photosynthesis and no hydraulic-failure mortality.
+   ! RHESSys's own water balance is unchanged. Unset / 0: no change.
+   logical, save :: nows_set = .false., nows = .false.
+   character(len=16) :: nowsev
 
    n_bad = 0
    n_setbc = n_setbc + 1
+   if (.not. nows_set) then
+      !$omp critical (no_wstress_init)
+      if (.not. nows_set) then
+         call get_environment_variable('RHESSYS_FATES_NO_WSTRESS', nowsev)
+         nows = (len_trim(nowsev) > 0 .and. trim(nowsev) /= '0')
+         if (nows) write(*,*) 'FATES host: no water stress for FATES (RHESSYS_FATES_NO_WSTRESS)'
+         nows_set = .true.
+      end if
+      !$omp end critical (no_wstress_init)
+   end if
    associate(bi => fates%bc_in(site))
       n = bi%nlevsoil
       call chk(bc%nlevsoil == n, 'nlevsoil', real(bc%nlevsoil, r8))
@@ -906,6 +973,10 @@ subroutine rhessys_veg_set_bc(site, bc, n_bad) bind(C, name=_VEG_SET_BC)
       bi%h2o_liqvol_sl(1:n)   = bc%h2o_liqvol(1:n)
       bi%tempk_sl(1:n)        = bc%tempk(1:n)
       bi%t_soisno_sl(1:n)     = bc%tempk(1:n)
+      if (nows) then
+         bi%smp_sl(1:n)        = -1000.0_r8
+         bi%h2o_liqvol_sl(1:n) = max(bi%h2o_liqvol_sl(1:n), 0.5_r8 * bi%eff_porosity_sl(1:n))
+      end if
       ! decomposition scalars: FATES litter fragmentation always uses the host's
       ! (use_hlm_soil_scalar), so pass RHESSys's (patch cdf decomp_t/w_scalar)
       bi%w_scalar_sisl(1:n)   = bc%w_scalar
@@ -1010,6 +1081,7 @@ subroutine rhessys_veg_do(site, bc, out) bind(C, name=_VEG_DO)
    type(veg_out_t), intent(out) :: out
    integer  :: s, ib
    real(r8) :: amf, exc                        ! -demog_nforage share; cohort excess C
+   real(r8) :: xnh4, xno3                      ! granted uptake for the cohorts after the stump-root share
    real(r8) :: dt_day, dt_night, gpp, resp_m
    type(fates_patch_type),  pointer :: cpatch
    type(fates_cohort_type), pointer :: ccohort
@@ -1082,8 +1154,10 @@ subroutine rhessys_veg_do(site, bc, out) bind(C, name=_VEG_DO)
       ! RHESSys-granted uptake -> cohorts (competitor = cohort), share by capacity
       amf = 0.0_r8
       if (nforage_cost > 0.0_r8) amf = min(1.0_r8, max(bc%n_uptake_am_frac, 0.0_r8))
-      call distribute_n_uptake(s, bc%n_uptake_nh4 * (1.0_r8 - amf), bc%n_uptake_no3 * (1.0_r8 - amf), &
-           out%n_uptake_recv, bc%n_avail)
+      xnh4 = bc%n_uptake_nh4 * (1.0_r8 - amf)
+      xno3 = bc%n_uptake_no3 * (1.0_r8 - amf)
+      call mgmt_sr_divert(s, xnh4, xno3)         ! management stump_roots: their share of the grant
+      call distribute_n_uptake(s, xnh4, xno3, out%n_uptake_recv, bc%n_avail)
       out%n_am_recv = 0.0_r8
       if (amf > 0.0_r8) call distribute_n_excess(s, bc%n_uptake_nh4 * amf, bc%n_uptake_no3 * amf, &
            nforage_mask, out%n_am_recv)
@@ -1131,6 +1205,7 @@ subroutine rhessys_veg_do(site, bc, out) bind(C, name=_VEG_DO)
    call update_hlm_dynamics(1, fates%sites(s:s), [s], fates%bc_out(s:s))
    call sample_site(s, out, .false.)              ! end-of-day canopy structure + stocks
    call nutrient_out(s, out)                      ! capacity, litter to host, total stocks
+   if (cnp_coupled) out%ncap = out%ncap + mgmt_sr_claim(s, out%ncap)   ! + management stump roots' claim
    ! -demog_nmine / -demog_nforage: today's excess C of the mining / foraging PFTs -> N they
    ! bid for tomorrow (kgC/site/day -> gC/m2/day -> gN/m2/day)
    out%n_mine_demand = 0.0_r8
@@ -1285,6 +1360,8 @@ subroutine cb_accumulate(s, gs)
             a(15) = a(15) + nm2 * ccohort%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
          end if
          a(16) = a(16) + nm2 * ctot            ! biomass weight for the shares and the May-Sep means
+         if (allocated(nsb_acc) .and. cnp_coupled .and. .not. ccohort%isnew) &
+              call nsb_add(nsb_acc(:, hlm_current_month, ft, il, s), ccohort, nm2 * 1000.0_r8, nm2 * ctot)
          if (gs) then
             a(17) = a(17) + nm2 * ctot * cpatch%btran_ft(ft)
             a(18) = a(18) + nm2 * ctot * cbf(ccohort%canopy_trim)
@@ -1306,6 +1383,51 @@ contains
       end if
    end function cbf
 end subroutine cb_accumulate
+
+!-------------------------------------------------------------------------------
+! N store budget terms (see nsb_file) of one cohort for today, added to b (g = plants/m2 x 1000).
+!-------------------------------------------------------------------------------
+subroutine nsb_add(b, c, g, wc)
+   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+   real(r8), intent(inout) :: b(:)
+   type(fates_cohort_type), intent(inout) :: c
+   real(r8), intent(in) :: g, wc
+   integer, parameter :: norg = 5
+   integer, parameter :: org(norg) = [leaf_organ, fnrt_organ, sapw_organ, struct_organ, repro_organ]
+   integer, parameter :: kcol(norg) = [4, 5, 6, 6, 7]   ! output column: leaf, fnrt, wood (sapw + struct), repro
+   integer  :: io, ip, iv, k
+   real(r8) :: r, t, rr, d, u, e, rsum, asum, ds, ts, x(nnsb)
+   x = 0.0_r8
+   u = c%daily_n_gain; e = c%daily_n_efflux; rsum = 0.0_r8; asum = 0.0_r8
+   do io = 1, norg
+      iv = prt_global%sp_organ_map(org(io), nitrogen_element)
+      ip = prt_params%organ_param_id(org(io)); r = 0.0_r8
+      if (ip > 0) r = prt_params%turnover_nitr_retrans(c%pft, ip)
+      t = c%prt%GetTurnover(org(io), nitrogen_element)
+      rr = 0.0_r8
+      if (r > 0.0_r8 .and. r < 1.0_r8) rr = t * r / (1.0_r8 - r)
+      d = sum(c%prt%variables(iv)%val(:) - c%prt%variables(iv)%val0(:))
+      k = kcol(io)
+      x(k) = x(k) + d + t + rr
+      rsum = rsum + rr; asum = asum + d + t + rr
+   end do
+   iv = prt_global%sp_organ_map(store_organ, nitrogen_element)
+   ds = sum(c%prt%variables(iv)%val(:) - c%prt%variables(iv)%val0(:))
+   ts = c%prt%GetTurnover(store_organ, nitrogen_element)
+   x(1) = u; x(2) = rsum; x(3) = e; x(8) = ts; x(9) = ds
+   x(10) = u + rsum - e - asum - ts - ds
+   x(11) = c%prt%GetState(store_organ, nitrogen_element)
+   x(12) = c%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
+   x(13) = c%prt%GetState(leaf_organ, nitrogen_element)
+   do k = 1, 13
+      if (.not. ieee_is_finite(x(k)) .or. abs(x(k)) > 1.0e30_r8) return   ! skip a cohort with unset val0
+   end do
+   b(1:13) = b(1:13) + g * x(1:13)
+   b(14) = b(14) + wc
+   if (c%cnp_limiter == 1) b(15) = b(15) + wc
+   if (c%cnp_limiter == 2) b(16) = b(16) + wc
+   b(17) = b(17) + 1.0_r8                       ! cohort-days
+end subroutine nsb_add
 
 !-------------------------------------------------------------------------------
 ! Recruitment diagnostic: allocate on the first call; on the first day of a new
@@ -1330,6 +1452,15 @@ subroutine regen_write(nsites)
       open(newunit=u, file=trim(cbm_file), status='replace', action='write')
       write(u,'(a)') 'year,patchID,pft,layer,month,gpp_kgC_m2,resp_m_kgC_m2,npp_kgC_m2,biomass_kgC_m2'
       close(u)
+      if (len_trim(nsb_file) > 0) then
+         allocate(nsb_acc(nnsb, 12, numpft, 2, nsites)); nsb_acc = 0.0_r8
+         open(newunit=u, file=trim(nsb_file), status='replace', action='write')
+         write(u,'(a)') 'year,patchID,pft,layer,month,uptake_gN_m2,retrans_gN_m2,efflux_gN_m2,alloc_leaf_gN_m2,'// &
+              'alloc_fnrt_gN_m2,alloc_wood_gN_m2,alloc_repro_gN_m2,store_turnover_gN_m2,store_change_gN_m2,resid_gN_m2,'// &
+              'store_n_gN_m2,store_target_gN_m2,leaf_n_gN_m2,frac_C_lim,frac_N_lim'
+         close(u)
+         write(*,'(a)') 'FATES host: N store budget -> '//trim(nsb_file)//' (RHESSYS_FATES_NSTORE)'
+      end if
       open(newunit=u, file=trim(cb_file), status='replace', action='write')
       write(u,'(a)') 'year,patchID,pft,layer,stems_per_ha,biomass_kgC_m2,leafc_kgC_m2,storec_kgC_m2,reproc_kgC_m2,'// &
            'gpp_kgC_m2_yr,resp_m_kgC_m2_yr,npp_kgC_m2_yr,c_efflux_kgC_m2_yr,turnover_kgC_m2_yr,n_gain_gN_m2_yr,'// &
@@ -1383,6 +1514,25 @@ subroutine regen_write(nsites)
       end do
    end do
    close(u)
+   if (allocated(nsb_acc)) then
+      open(newunit=u, file=trim(nsb_file), status='old', position='append', action='write')
+      do s = 1, nsites
+         do ft = 1, numpft
+            do il = 1, 2
+               if (sum(nsb_acc(17, :, ft, il, s)) <= 0.0_r8) cycle
+               do im = 1, 12
+                  associate(b => nsb_acc(:, im, ft, il, s))
+                  g = real(max(cbm_nd(im), 1), r8)
+                  write(u,'(i0,",",i0,",",i0,",",i0,",",i0,15(",",es12.5))') regen_year, fates%sites(s)%h_gid, ft, il, im, &
+                       b(1:10), b(11) / g, b(12) / g, b(13) / g, b(15) / max(b(14), 1.0e-30_r8), b(16) / max(b(14), 1.0e-30_r8)
+                  end associate
+               end do
+            end do
+         end do
+      end do
+      close(u)
+      nsb_acc = 0.0_r8
+   end if
    regen_acc = 0.0_r8; regen_ngs = 0; regen_ndays = 0; cb_acc = 0.0_r8; cbm_acc = 0.0_r8; cbm_nd = 0
    regen_year = hlm_current_year
 end subroutine regen_write
@@ -1931,12 +2081,26 @@ end subroutine disperse_seeds
 subroutine rhessys_veg_set_ndemand(mode, mult) bind(C, name='rhessys_veg_set_ndemand')
    integer(c_int), intent(in) :: mode
    real(c_double), intent(in) :: mult
+   character(len=64) :: ev
+   integer :: st
    ! bit 1 = growth-based N demand / plant priority (-demog_nneed); bit 2 = store-regulated (-demog_nstore_reg);
    ! bit 3 = need-capped (-demog_ncap); bit 4 = cohort split by need (-demog_nsplit, split only)
    ndemand_mode = iand(int(mode), 7)
    nsplit_need = btest(int(mode), 3)
    nsplit_min  = btest(int(mode), 4)
+   nprod_need  = btest(int(mode), 5)
+   nlegacy     = btest(int(mode), 6)
    ncap_mult = mult
+   call get_environment_variable('RHESSYS_FATES_NREFILL_DAYS', ev, status=st)
+   if (st == 0 .and. len_trim(ev) > 0) then
+      read(ev, *, iostat=st) ncap_refill_days
+      if (st /= 0 .or. ncap_refill_days <= 0.0_r8) then
+         write(*,*) 'FATES host: bad RHESSYS_FATES_NREFILL_DAYS ', trim(ev); stop 1
+      end if
+      write(*,'(a,f8.3,a)') ' FATES host: N store refill time ', ncap_refill_days, ' days (RHESSYS_FATES_NREFILL_DAYS)'
+   end if
+   call get_environment_variable('RHESSYS_FATES_NREFILL_MAX', ev, status=st)
+   nrefill_max = (st == 0 .and. trim(ev) == '1')
 end subroutine rhessys_veg_set_ndemand
 
 !-------------------------------------------------------------------------------
@@ -1948,6 +2112,10 @@ real(r8) function n_claim(c)
    type(fates_cohort_type), pointer, intent(in) :: c
    integer  :: ft
    ft  = c%pft
+   if (nlegacy) then   ! -demog_nlegacy: growth need + store refill, no root capacity
+      n_claim = n_need(c) + n_store_deficit(c)
+      return
+   end if
    n_claim = c%prt%GetState(fnrt_organ, carbon12_element) * &
         (EDPftvarcon_inst%vmax_nh4(ft) + EDPftvarcon_inst%vmax_no3(ft))
    if (iand(ndemand_mode, 1) == 1) n_claim = max(n_claim, n_need(c))
@@ -1961,7 +2129,11 @@ real(r8) function n_store_deficit(c)
    real(r8) :: tgt
    n_store_deficit = 0.0_r8
    if (.not. cnp_coupled) return
-   tgt = c%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
+   if (nrefill_max) then
+      tgt = c%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_max)
+   else
+      tgt = c%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
+   end if
    n_store_deficit = max(0.0_r8, tgt - c%prt%GetState(store_organ, nitrogen_element)) / &
         (ncap_refill_days * 86400.0_r8)
 end function n_store_deficit
@@ -1983,6 +2155,7 @@ real(r8) function n_need(c)
    use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
    type(fates_cohort_type), pointer, intent(in) :: c
    real(r8) :: gain, cl, cf, cs, ct, nt
+   real(r8) :: al, af, as, at, ast, wsum
    integer  :: ft
    ft  = c%pft
    ! potential C gain for growth (kgC/plant/s): annualised GPP - maintenance resp,
@@ -2000,6 +2173,21 @@ real(r8) function n_need(c)
         cf * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(fnrt_organ)) + &
         cs * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(sapw_organ)) + &
         ct * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(struct_organ))
+   if (nprod_need) then   ! -demog_nprod: N:C of the latest daily allocation (C store at N:C 0)
+      al  = max(0.0_r8, net_alloc_c(c, leaf_organ))
+      af  = max(0.0_r8, net_alloc_c(c, fnrt_organ))
+      as  = max(0.0_r8, net_alloc_c(c, sapw_organ))
+      at  = max(0.0_r8, net_alloc_c(c, struct_organ))
+      ast = max(0.0_r8, net_alloc_c(c, store_organ))
+      wsum = al + af + as + at + ast
+      if (wsum > 0.0_r8) then
+         n_need = gain * (al * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(leaf_organ)) + &
+                          af * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(fnrt_organ)) + &
+                          as * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(sapw_organ)) + &
+                          at * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(struct_organ))) / wsum
+         return
+      end if
+   end if
    if (cl + cf + cs + ct > 0.0_r8) then
       n_need = gain * nt / (cl + cf + cs + ct)
    else
@@ -2007,16 +2195,38 @@ real(r8) function n_need(c)
    end if
 end function n_need
 
+! a cohort's carbon net allocation to an organ in FATES's latest daily step (kgC/plant; prt net_alloc,
+! zeroed by ZeroAllocationRates at the start of each FATES day)
+real(r8) function net_alloc_c(c, organ)
+   type(fates_cohort_type), pointer, intent(in) :: c
+   integer, intent(in) :: organ
+   integer :: iv
+   net_alloc_c = 0.0_r8
+   iv = prt_global%sp_organ_map(organ, carbon12_element)
+   if (iv < 1) return
+   if (.not. allocated(c%prt%variables(iv)%net_alloc)) return
+   net_alloc_c = sum(c%prt%variables(iv)%net_alloc(:))
+   if (net_alloc_c /= net_alloc_c .or. abs(net_alloc_c) > 1.0e10_r8) net_alloc_c = 0.0_r8   ! un-initialized guard
+end function net_alloc_c
+
 !-------------------------------------------------------------------------------
 ! Site potential growth N need (kgN/m2/day), for the host's plant-priority uptake
 !-------------------------------------------------------------------------------
 subroutine rhessys_veg_site_nneed(site, need) bind(C, name='rhessys_veg_site_nneed')
-   integer(c_int), intent(in)  :: site
-   real(c_double), intent(out) :: need
+   ! need on entry < 0 (-demog_ncomp_need, 2026-11-18): production-weighted N:C (as -demog_nprod) for this call only,
+   ! without changing the claim's need basis; callers pass 0 otherwise
+   integer(c_int), intent(in)    :: site
+   real(c_double), intent(inout) :: need
    type(fates_patch_type),  pointer :: cpatch
    type(fates_cohort_type), pointer :: ccohort
+   logical :: keep
+   keep = nprod_need
+   if (need < 0.0_r8) nprod_need = .true.
    need = 0.0_r8
-   if (site < 1 .or. site > fates%nsites) return
+   if (site < 1 .or. site > fates%nsites) then
+      nprod_need = keep
+      return
+   end if
    cpatch => fates%sites(site)%oldest_patch
    do while (associated(cpatch))
       ccohort => cpatch%tallest
@@ -2027,6 +2237,7 @@ subroutine rhessys_veg_site_nneed(site, need) bind(C, name='rhessys_veg_site_nne
       cpatch => cpatch%younger
    end do
    need = need * area_inv * 86400.0_r8
+   nprod_need = keep
 end subroutine rhessys_veg_site_nneed
 
 !-------------------------------------------------------------------------------
@@ -2129,7 +2340,7 @@ subroutine distribute_n_uptake(s, nh4, no3, recv, navail)
             ccohort => cpatch%tallest
             do while (associated(ccohort))
                icomp = icomp + 1
-               if (ndemand_mode /= 0) then
+               if (ndemand_mode /= 0 .or. nlegacy) then
                   w = n_claim(ccohort) * ccohort%n
                else
                   w = ccohort%prt%GetState(fnrt_organ, carbon12_element) * ccohort%n * &
@@ -2212,7 +2423,7 @@ subroutine nutrient_out(s, out)
    do while (associated(cpatch))
       ccohort => cpatch%tallest
       do while (associated(ccohort))
-         if (ndemand_mode /= 0) then
+         if (ndemand_mode /= 0 .or. nlegacy) then
             out%ncap = out%ncap + n_claim(ccohort) * ccohort%n * area_inv * 1000.0_r8 * 86400.0_r8
          else
             out%ncap = out%ncap + ccohort%prt%GetState(fnrt_organ, carbon12_element) * &
@@ -2494,6 +2705,35 @@ subroutine rhessys_veg_cwd_frac(v) bind(C, name='rhessys_veg_cwd_frac')
 end subroutine rhessys_veg_cwd_frac
 
 !-------------------------------------------------------------------------------
+! Management slash_resp / stump root reserves (rhessys_fates_mgmt mgmt_slash, mgmt_rsv):
+! v(1) slash CWD C today's removals added (kgC/m2, reset on read), v(2) its slash_resp share, v(3) site CWD C
+! (kgC/m2); reserves: mode 0 get / 1 set, v = [C(16), N(16), tau(16), age(16)] (kg per site)
+!-------------------------------------------------------------------------------
+subroutine rhessys_veg_mgmt_slash(site, v) bind(C, name='rhessys_veg_mgmt_slash')
+   integer(c_int), intent(in)  :: site
+   real(c_double), intent(out) :: v(3)
+   v = 0.0_r8
+   if (site < 1 .or. site > fates%nsites) return
+   call mgmt_slash(fates%sites(site), int(site), v)
+end subroutine rhessys_veg_mgmt_slash
+
+subroutine rhessys_veg_mgmt_rsv(site, mode, v) bind(C, name='rhessys_veg_mgmt_rsv')
+   integer(c_int), intent(in)    :: site, mode
+   real(c_double), intent(inout) :: v(64)
+   if (site < 1 .or. site > fates%nsites) return
+   call mgmt_rsv(int(site), int(mode), v)
+end subroutine rhessys_veg_mgmt_rsv
+
+! management stump roots (mgmt_sroot): mode 0 get / 1 set, v = [C(16), N(16), k(16), age(16), N waiting(16),
+! claim, total claim] (kg per site; gN/m2/day)
+subroutine rhessys_veg_mgmt_sroot(site, mode, v) bind(C, name='rhessys_veg_mgmt_sroot')
+   integer(c_int), intent(in)    :: site, mode
+   real(c_double), intent(inout) :: v(82)
+   if (site < 1 .or. site > fates%nsites) return
+   call mgmt_sroot(int(site), int(mode), v)
+end subroutine rhessys_veg_mgmt_sroot
+
+!-------------------------------------------------------------------------------
 ! Live leaf C of site s (kgC/m2), WMFire canopy fuel
 !-------------------------------------------------------------------------------
 subroutine rhessys_veg_leaf_c(site, leafc) bind(C, name='rhessys_veg_leaf_c')
@@ -2524,6 +2764,12 @@ end subroutine rhessys_veg_leaf_c
 !   below ground = fine-root fines frag (lab/cel/lig) + below-ground CWD frag
 ! lit_split_err checks the split against the merged flux. Also the standing
 ! unfragmented above-ground leaf litter and CWD stocks (kgC/m2).
+! RHESSYS_FATES_LITTER_BGC_CN=1 (2026-11-08, N-export goal): the N of the FINE litter (leaf + seed, fine root)
+! is re-partitioned among labile / cellulose / lignin as the host soil model's own litterfall does
+! (compute_leaf_litfall.c, compute_froot_litfall.c; Biome-BGC): cellulose at C:N CEL_CN 250, lignin at
+! LIG_CN 500, labile the remainder (if the fines are too N-poor for that, lab N = 0 and cel / lig N scaled
+! down). CWD N stays proportional to C (compute_cwd_decay.c). Total N unchanged; FATES's own split gives
+! cel / lig the bulk litter C:N (~50-60), so RHESSys's cascade lost most of its immobilization sink.
 !-------------------------------------------------------------------------------
 subroutine litter_split(s, out)
    integer,         intent(in)    :: s
@@ -2531,9 +2777,22 @@ subroutine litter_split(s, out)
    type(fates_patch_type), pointer :: cpatch
    type(litter_type),      pointer :: litt
    real(r8) :: sur(3,2), blw(3,2), af, sd
+   real(r8) :: fsur(3,2), fblw(3,2), nsum_out, nsum_in
+   real(r8), parameter :: cel_cn = 250.0_r8, lig_cn = 500.0_r8
+   logical, save :: bgc_cn_set = .false., bgc_cn = .false.
+   character(len=16) :: bcev
    integer  :: el, ne, ic, j, ipft, nlev_eff
 
-   sur = 0.0_r8; blw = 0.0_r8
+   sur = 0.0_r8; blw = 0.0_r8; fsur = 0.0_r8; fblw = 0.0_r8
+   if (.not. bgc_cn_set) then
+      !$omp critical (litter_bgc_cn_init)
+      if (.not. bgc_cn_set) then
+         call get_environment_variable('RHESSYS_FATES_LITTER_BGC_CN', bcev)
+         bgc_cn = (len_trim(bcev) > 0 .and. trim(bcev) /= '0')
+         bgc_cn_set = .true.
+      end if
+      !$omp end critical (litter_bgc_cn_init)
+   end if
    out%leaf_litter_c = 0.0_r8; out%ag_cwd_c = 0.0_r8
    if (.not. allocated(lit_src)) then
       !$omp critical (lit_src_alloc)
@@ -2567,20 +2826,37 @@ subroutine litter_split(s, out)
                blw(3,el) = blw(3,el) + litt%bg_cwd_frag(ic,j) * ED_val_cwd_flig * af
             end do
          end do
-         sur(1,el) = sur(1,el) + litt%leaf_fines_frag(ilabile)    * af
-         sur(2,el) = sur(2,el) + litt%leaf_fines_frag(icellulose) * af
-         sur(3,el) = sur(3,el) + litt%leaf_fines_frag(ilignin)    * af
-         do ipft = 1, numpft
-            sd = (litt%seed_decay(ipft) + litt%seed_germ_decay(ipft)) * af
-            sur(1,el) = sur(1,el) + sd * EDPftvarcon_inst%lf_flab(ipft)
-            sur(2,el) = sur(2,el) + sd * EDPftvarcon_inst%lf_fcel(ipft)
-            sur(3,el) = sur(3,el) + sd * EDPftvarcon_inst%lf_flig(ipft)
-         end do
-         do j = 1, nlev_eff
-            blw(1,el) = blw(1,el) + litt%root_fines_frag(ilabile,j)    * af
-            blw(2,el) = blw(2,el) + litt%root_fines_frag(icellulose,j) * af
-            blw(3,el) = blw(3,el) + litt%root_fines_frag(ilignin,j)    * af
-         end do
+         if (bgc_cn) then                   ! fines kept apart for the N re-partition
+            fsur(1,el) = fsur(1,el) + litt%leaf_fines_frag(ilabile)    * af
+            fsur(2,el) = fsur(2,el) + litt%leaf_fines_frag(icellulose) * af
+            fsur(3,el) = fsur(3,el) + litt%leaf_fines_frag(ilignin)    * af
+            do ipft = 1, numpft
+               sd = (litt%seed_decay(ipft) + litt%seed_germ_decay(ipft)) * af
+               fsur(1,el) = fsur(1,el) + sd * EDPftvarcon_inst%lf_flab(ipft)
+               fsur(2,el) = fsur(2,el) + sd * EDPftvarcon_inst%lf_fcel(ipft)
+               fsur(3,el) = fsur(3,el) + sd * EDPftvarcon_inst%lf_flig(ipft)
+            end do
+            do j = 1, nlev_eff
+               fblw(1,el) = fblw(1,el) + litt%root_fines_frag(ilabile,j)    * af
+               fblw(2,el) = fblw(2,el) + litt%root_fines_frag(icellulose,j) * af
+               fblw(3,el) = fblw(3,el) + litt%root_fines_frag(ilignin,j)    * af
+            end do
+         else                               ! unchanged summation (bit-identical with the switch off)
+            sur(1,el) = sur(1,el) + litt%leaf_fines_frag(ilabile)    * af
+            sur(2,el) = sur(2,el) + litt%leaf_fines_frag(icellulose) * af
+            sur(3,el) = sur(3,el) + litt%leaf_fines_frag(ilignin)    * af
+            do ipft = 1, numpft
+               sd = (litt%seed_decay(ipft) + litt%seed_germ_decay(ipft)) * af
+               sur(1,el) = sur(1,el) + sd * EDPftvarcon_inst%lf_flab(ipft)
+               sur(2,el) = sur(2,el) + sd * EDPftvarcon_inst%lf_fcel(ipft)
+               sur(3,el) = sur(3,el) + sd * EDPftvarcon_inst%lf_flig(ipft)
+            end do
+            do j = 1, nlev_eff
+               blw(1,el) = blw(1,el) + litt%root_fines_frag(ilabile,j)    * af
+               blw(2,el) = blw(2,el) + litt%root_fines_frag(icellulose,j) * af
+               blw(3,el) = blw(3,el) + litt%root_fines_frag(ilignin,j)    * af
+            end do
+         end if
          if (allocated(lit_dc)) then          ! -demog_litter_direct: by source and class
             lit_dc(:, 1, el, s) = lit_dc(:, 1, el, s) + litt%leaf_fines_frag(:) * af * 1000.0_r8
             do ipft = 1, numpft
@@ -2615,18 +2891,50 @@ subroutine litter_split(s, out)
          cpatch => cpatch%younger
       end do
    end do
+   ! fines are accumulated separately (same summation order per term as before) so their N can be
+   ! re-partitioned; sur / blw = CWD + fines
+   if (bgc_cn .and. ne == 2) then
+      call bgc_cn_partition(fsur)
+      call bgc_cn_partition(fblw)
+   end if
+   if (bgc_cn) then
+      sur = sur + fsur; blw = blw + fblw
+   end if
    sur = sur * 1000.0_r8                     ! kg/m2/day -> g/m2/day
    blw = blw * 1000.0_r8
    out%ls_c_lab = sur(1,1); out%ls_c_cel = sur(2,1); out%ls_c_lig = sur(3,1)
    out%lb_c_lab = blw(1,1); out%lb_c_cel = blw(2,1); out%lb_c_lig = blw(3,1)
    out%ls_n_lab = sur(1,2); out%ls_n_cel = sur(2,2); out%ls_n_lig = sur(3,2)
    out%lb_n_lab = blw(1,2); out%lb_n_cel = blw(2,2); out%lb_n_lig = blw(3,2)
+   if (bgc_cn .and. ne == 2) then          ! N moved between fractions: check C by fraction, N in total
+      nsum_out = out%ls_n_lab + out%lb_n_lab + out%ls_n_cel + out%lb_n_cel + out%ls_n_lig + out%lb_n_lig
+      nsum_in  = out%lit_n_lab + out%lit_n_cel + out%lit_n_lig
+      out%lit_split_err = abs(out%ls_c_lab + out%lb_c_lab - out%lit_c_lab) + &
+                          abs(out%ls_c_cel + out%lb_c_cel - out%lit_c_cel) + &
+                          abs(out%ls_c_lig + out%lb_c_lig - out%lit_c_lig) + abs(nsum_out - nsum_in)
+   else
    out%lit_split_err = abs(out%ls_c_lab + out%lb_c_lab - out%lit_c_lab) + &
                        abs(out%ls_c_cel + out%lb_c_cel - out%lit_c_cel) + &
                        abs(out%ls_c_lig + out%lb_c_lig - out%lit_c_lig) + &
                        abs(out%ls_n_lab + out%lb_n_lab - out%lit_n_lab) + &
                        abs(out%ls_n_cel + out%lb_n_cel - out%lit_n_cel) + &
                        abs(out%ls_n_lig + out%lb_n_lig - out%lit_n_lig)
+   end if
+contains
+   ! Biome-BGC litterfall N partition of fine litter (x(:,1) = C, x(:,2) = N by lab / cel / lig)
+   subroutine bgc_cn_partition(x)
+      real(r8), intent(inout) :: x(3,2)
+      real(r8) :: ntot, ncel, nlig
+      ntot = x(1,2) + x(2,2) + x(3,2)
+      if (ntot <= 0.0_r8) return
+      ncel = x(2,1) / cel_cn
+      nlig = x(3,1) / lig_cn
+      if (ncel + nlig <= ntot) then
+         x(1,2) = ntot - ncel - nlig; x(2,2) = ncel; x(3,2) = nlig
+      else
+         x(1,2) = 0.0_r8; x(2,2) = ncel * ntot / (ncel + nlig); x(3,2) = nlig * ntot / (ncel + nlig)
+      end if
+   end subroutine bgc_cn_partition
 end subroutine litter_split
 
 !-------------------------------------------------------------------------------

@@ -58,6 +58,8 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		struct stream_temp_defaults *);
 	int bgc_here;
 	double T_bgc;
+	static int rip_year = 0;
+	static double rip_yr = 0.0, rip_in_yr = 0.0;   /* -demog_ripdenit yearly totals, kg N */
 	/*--------------------------------------------------------------*/
 	/*	Local function definition.				*/
 	/*--------------------------------------------------------------*/
@@ -112,6 +114,12 @@ double  compute_stream_routing(struct command_line_object *command_line,
 	dt=86400.0;
 	streamflow=0.0;
 	sum=0.0;
+	if ((command_line[0].demog_ripdenit > 0.0) && (rip_year != (int) current_date.year)) {
+		if (rip_year > 0)
+			fprintf(stderr, "riparian NO3 sink %d: %.4g kg N denitrified of %.4g kg N lateral NO3 entering reaches (-demog_ripdenit)\n",
+				rip_year, rip_yr, rip_in_yr);
+		rip_year = (int) current_date.year; rip_yr = 0.0; rip_in_yr = 0.0;
+	}
 
 	for (i = 0; i < num_reaches; i++) {
 	/* calculate total lateral input from patches */
@@ -206,6 +214,16 @@ double  compute_stream_routing(struct command_line_object *command_line,
 			}
 		}
           
+		/* -demog_ripdenit: riparian / hyporheic NO3 sink at channel entry - a share of today's lateral NO3
+		   (patches + hillslope groundwater) is denitrified before it enters the reach; N that has already left
+		   the soil, so no effect on plant uptake. Booked in rip_denitrif (kg N/day) and the yearly log line. */
+		stream_network[i].rip_denitrif = 0.0;
+		if ((command_line[0].demog_ripdenit > 0.0) && (command_line[0].grow_flag > 0) && (lateral_NO3 > 0.0)) {
+			stream_network[i].rip_denitrif = command_line[0].demog_ripdenit * lateral_NO3;
+			lateral_NO3 -= stream_network[i].rip_denitrif;
+			rip_yr += stream_network[i].rip_denitrif;
+			rip_in_yr += lateral_NO3 + stream_network[i].rip_denitrif;
+		}
 	   /*calulate alfa from manning conductivity, wetperimeter, and streamslope*/
            if(stream_network[i].stream_slope <=0 ) stream_network[i].stream_slope=0.01;
 	   alfa = pow(stream_network[i].manning*pow(stream_network[i].bottom_width,(2.0/3.0))*pow((1/stream_network[i].stream_slope),0.5),0.6);
@@ -290,6 +308,11 @@ double  compute_stream_routing(struct command_line_object *command_line,
 			&& !stream_bgc_is_lake(stream_network[i].reach_ID, command_line[0].stream_bgc);
 		flab = (command_line[0].stream_bgc != NULL) ? command_line[0].stream_bgc->lat_DOM_labile_frac : 1.0;
 		if (bgc_here && (command_line[0].grow_flag > 0)) {
+			static int alg_warned = 0;
+			if (!alg_warned && (command_line[0].stream_bgc->alg_Pmax > 0.0) && (command_line[0].stream_temp_flag != 1)) {
+				fprintf(stderr, "WARNING: stream_alg_Pmax > 0 needs -strtemp for light at the stream; without it the algae get no light\n");
+				alg_warned = 1;
+			}
 			/* water temperature for processing: -strtemp, else from air temperature */
 			if (command_line[0].stream_temp_flag == 1) T_bgc = stream_network[i].T_mean;
 			else {

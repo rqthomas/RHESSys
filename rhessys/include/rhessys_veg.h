@@ -192,6 +192,9 @@ struct veg_out {
 	   shortwave (W/m2), air temperature (C) and VPD (Pa) for the host transpiration */
 	double	n_sub;
 	double	sub_gc[VEG_NSUB_MAX], sub_swabs[VEG_NSUB_MAX], sub_t[VEG_NSUB_MAX], sub_vpd[VEG_NSUB_MAX];
+	/* -demog_rootdyn: site root C (fine root + belowground sapwood and structure of all
+	   cohorts, kgC/m2), the FATES counterpart of legacy frootc + live_crootc + dead_crootc */
+	double	rootc_m2;
 };
 
 /* Model time (FATES SetFatesTime); day_of_year is 1-based (1 = 1 Jan) as in CLM. */
@@ -264,6 +267,11 @@ typedef void (*veg_set_litter_direct_t)(int *flag);
 typedef void (*veg_litter_dcmp_t)(int *site, double *v);
 /* FATES CWD fragmentation split: v[0] cellulose, v[1] lignin fraction */
 typedef void (*veg_cwd_frac_t)(double *v);
+/* management: v[0] slash CWD C today's removals added (kgC/m2, reset on read), v[1] slash_resp share, v[2] site CWD C (kgC/m2) */
+typedef void (*veg_mgmt_slash_t)(int *site, double *v);
+/* management stump root reserves of a site: mode 0 get / 1 set, v[64] = C, N, tau, age by PFT (16 each) */
+typedef void (*veg_mgmt_rsv_t)(int *site, int *mode, double *v);
+typedef void (*veg_mgmt_sroot_t)(int *site, int *mode, double *v);
 /* FATES live leaf C of a site (kgC/m2), WMFire fuel */
 typedef void (*veg_leaf_c_t)(int *site, double *leafc);
 typedef void (*veg_mgmt_init_t)(const char *file, size_t *flen, int *nsites, int *pid,
@@ -318,6 +326,9 @@ extern veg_leaf_export_t   p_veg_leaf_export;
 extern veg_set_litter_direct_t p_veg_set_litter_direct;
 extern veg_litter_dcmp_t   p_veg_litter_dcmp;
 extern veg_cwd_frac_t      p_veg_cwd_frac;
+extern veg_mgmt_slash_t    p_veg_mgmt_slash;
+extern veg_mgmt_rsv_t      p_veg_mgmt_rsv;
+extern veg_mgmt_sroot_t    p_veg_mgmt_sroot;
 
 #define veg_init       (*p_veg_init)
 #define veg_init_site  (*p_veg_init_site)
@@ -357,6 +368,9 @@ extern veg_cwd_frac_t      p_veg_cwd_frac;
 #define veg_set_litter_direct (*p_veg_set_litter_direct)
 #define veg_litter_dcmp   (*p_veg_litter_dcmp)
 #define veg_cwd_frac      (*p_veg_cwd_frac)
+#define veg_mgmt_slash    (*p_veg_mgmt_slash)
+#define veg_mgmt_rsv      (*p_veg_mgmt_rsv)
+#define veg_mgmt_sroot    (*p_veg_mgmt_sroot)
 
 /* Select the backend: "legacy" (default) or "fates". 0 on success. */
 int prime_veg(const char *which);

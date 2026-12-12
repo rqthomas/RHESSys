@@ -534,6 +534,7 @@ double NH4_out; /* kg N/day */
 double DON_out; /* kg N/day */
 double DOC_out; /* kg C/day */
 double lateral_NO3; /* kg N/day - load from lateral input patches and neighbour hillslopes */
+double rip_denitrif; /* kg N/day - NO3 removed at channel entry by -demog_ripdenit (lateral_NO3 is after removal) */
 double lateral_NH4; /* kg N/day */
 double lateral_DON; /* kg N/day */
 double lateral_DOC; /* kg C/day */
@@ -582,7 +583,17 @@ double T_gw, T_sub;                        /* C - groundwater / soil water sourc
 double Q_lat_gw, Q_lat_sub;                /* m3/day - lateral inflow: hillslope groundwater, patch streamflow (subsurface + return flow) */
 double shade, pai_rip;                     /* 0-1 shortwave shade; riparian plant area index (m2/m2) */
 double H_sw, H_lw, H_evap, H_sens;         /* kJ/m2/day - surface heat fluxes (+ = into the water) */
-int temp_is_lake;                          /* 1 = reach inside a lake/reservoir: mixing only */
+double light_surf;                         /* kJ/m2/day - shortwave reaching the water surface below the riparian canopy, (1 - shade) x Kdown (-strtemp) */
+double Kdown_open;                         /* kJ/m2/day - shortwave above the riparian canopy (-strtemp) */
+/* benthic algae (periphyton; -strbgc with stream_alg_Pmax > 0, light from -strtemp; 2026-12-07) */
+double alg_C, alg_N;                       /* kg - algal biomass on the reach bed (state) */
+double alg_GPP;                            /* kg C/day - gross photosynthesis */
+double alg_N_uptake;                       /* kg N/day - NH4 + NO3 assimilated by growth */
+double alg_resp;                           /* kg C/day - growth + basal respiration */
+double alg_death_C, alg_scour_C;           /* kg C/day - biomass to the streambed store / to suspended POC */
+double alg_PAR;                            /* mol photons/m2/day - PAR at the bed */
+double alg_fL, alg_fN;                     /* 0-1 - light and DIN limitation of photosynthesis */
+int temp_is_lake;                         /* 1 = reach inside a lake/reservoir: mixing only */
 struct zone_object *temp_zone;             /* zone for met when a reach has no lateral patches */
 };
 
@@ -615,6 +626,19 @@ struct stream_bgc_defaults
         double vf_DOMr;    /* m/day - refractory DOM decomposition uptake velocity (default 0) */
         double lat_DOM_labile_frac; /* (DIM) - share of lateral DOC/DON entering the labile pool; rest refractory (default 1 = one pool) */
         double hg_width_a, hg_width_b; /* wetted width w = a (Q m3/s)^b for in-stream processing (a = 0: bottom_width) */
+        /* benthic algae (2026-12-07; alg_Pmax = 0 = off, the default) */
+        double alg_Pmax;   /* g C/m2/day at 20 C - gross photosynthesis at saturating light and DIN on a bare bed */
+        double alg_theta;  /* temperature coefficient for algal rates */
+        double alg_Ik;     /* mol PAR/m2/day - light saturation scale, fL = tanh(PAR / Ik) */
+        double alg_K_N;    /* mg N/L - half-saturation of NH4 + NO3 */
+        double alg_Bmax;   /* g C/m2 - biomass at which the bed is full (growth x (1 - B/Bmax)) */
+        double alg_rg;     /* (DIM) - share of gross photosynthesis respired (growth respiration) */
+        double alg_k_resp; /* 1/day at 20 C - basal respiration (N returns as NH4) */
+        double alg_k_death;/* 1/day at 20 C - death/sloughing to the streambed store */
+        double alg_e_max;  /* 1/day - scour at bankfull flow (x (Q/Q_bf)^stream_export_p) to suspended POC/PON */
+        double alg_CN;     /* kgC/kgN - algal biomass C:N */
+        double alg_ke;     /* 1/m - light extinction in the water column */
+        double alg_fixed_shade; /* diagnostic: >= 0 = algae see this fixed shade instead of the riparian canopy's (default -1 = off) */
         int num_lake_reaches;  /* reaches inside a lake/reservoir: no in-stream processing (pass-through) */
         int *lake_reaches;     /* their reach IDs (stream_bgc_lake_reaches <file> in the -strbgc file) */
         };
@@ -2502,7 +2526,15 @@ struct  command_line_object
         char            fates_invfile[FILEPATH_LEN];      /* FATES inventory control file (-demog_inv); empty = cold start */
         int             demog_restart;                    /* 1 = start FATES from <world file>.fates (+ .fates_host) (-demog_restart) */
         char            fates_mgmtfile[FILEPATH_LEN];     /* FATES forest-management driver file (-demog_mgmt); empty = none */
+        double          demog_mic_rf;                     /* -demog_mic_rf <mult>: x litter->soil microbial respiration fractions (FATES mode 3 only; 1 = off) */
+        int             demog_mic_first;
+        double          demog_nit_k;
+        double          demog_ad_f3, demog_ad_f4;
+        double          demog_ripdenit;  /* -demog_ripdenit <frac>: share of the NO3 entering stream reaches (patch lateral + hillslope gw) denitrified at channel entry (riparian / hyporheic sink; FATES runs only; 0 = off) */
+        double          demog_dh_mult, demog_dh_s0, demog_dh_s1;  /* -demog_denit_hot <mult> <S0> <S1>: denitrification x 1..mult as root-zone saturation rises S0..S1 (FATES mode 3; mult 1 = off) */         /* -demog_ad <f3> <f4>: accelerated decomposition of soil3 / soil4 (FATES spin-up; 1 1 = off) */                      /* -demog_nit_k <1/day>: ELM-style first-order nitrification of the NH4 pool (FATES mode 3 only; < 0 = off) */                  /* -demog_mic_first: microbes take mineral N before plants (FATES mode 3 only) */
         int             demog_nneed;                      /* 1 = growth-based FATES plant N demand (-demog_nneed), 0 = RD capacity */
+        double          demog_ncomp_need;                 /* -demog_ncomp_need <mult>: competition bid = mult x potential growth N need (FATES mode 3; 0 = off) */
+        double          demog_ncomp;                      /* -demog_ncomp <mult>: plant claim x mult in the plant / microbe N split only; uptake stays <= claim (FATES mode 3; 1 = off) */
         int             demog_nstore_reg;                 /* 1 = FATES plant N claim x room in each cohort's N store (-demog_nstore_reg) */
         int             demog_nsplit;                     /* FATES plant N shared among cohorts by 1 = max, 2 = min of (RD capacity, growth N need); claim unchanged (-demog_nsplit [1|2]) */
         int             demog_ncap;                       /* 1 = FATES plant N claim capped at demog_ncap_mult x (growth N need + N store refill) (-demog_ncap [mult]) */
@@ -2537,6 +2569,10 @@ struct  command_line_object
         int             demog_trs;                        /* 1 = FATES Tree Recruitment Scheme with seedling dynamics (-demog_trs) */
         int             demog_diurnal;                    /* FATES daylight flux sub-steps with a diurnal cycle (-demog_diurnal <n>; 1 = one daylight-mean step) */
         int             soilE_litter;                     /* 1 = soil evaporation: surface conductance follows root-zone wetness (min, capped at saturation) and the litter conductance acts in series under the litter cover (-soilE_litter) */
+        int             demog_rootdyn;                    /* 1 = host root depth from FATES root C with the legacy Arora & Boer equation (-demog_rootdyn) */
+        int             demog_nlegacy;                    /* 1 = legacy-like FATES plant N claim: growth need + store refill, no root capacity (-demog_nlegacy) */
+        int             demog_nprod;                      /* 1 = FATES growth N need at the N:C of the latest daily allocation, C store at 0 (-demog_nprod) */
+        int             demog_rootcap;                    /* 1 = FATES roots only in the soil layers of the RHESSys root zone (-demog_rootcap; cap the root zone with epc.max_root_depth) */
         int             demog_wetcanopy;                  /* 1 = FATES transpiration also excludes the wet-canopy drying time, as the legacy canopy does (-demog_wetcanopy) */
         int             demog_medlyn;                     /* 1 = FATES Medlyn stomatal conductance instead of Ball-Berry (-demog_medlyn) */                  /* -demog_ncap multiplier on the need (default 1) */
         double          demog_wood_resp;                  /* fraction of FATES CWD fragmentation C respired by wood decay before RHESSys litter (-demog_wood_resp) */
@@ -3547,5 +3583,10 @@ struct surface_energy_default {
         double iteration_threshold; /* degrees C */
         };
 
+/* FATES-only microbial N demand switches (2026-11-13; defined in cn/resolve_sminn_competition.c) */
+extern double rhessys_lit_rf_mult;
+extern int rhessys_mic_first;
+extern double rhessys_nit_k;
+extern double rhessys_ad_f3, rhessys_ad_f4;
+extern double rhessys_dh_mult, rhessys_dh_s0, rhessys_dh_s1;
 #endif
-

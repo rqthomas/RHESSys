@@ -94,11 +94,21 @@ int	 valid_option( char *command_line){
 		(strcmp(command_line,"-demog_restart") == 0) ||
 		(strcmp(command_line,"-demog_mgmt") == 0) ||
 		(strcmp(command_line,"-demog_nneed") == 0) ||
+		(strcmp(command_line,"-demog_ncomp") == 0) ||
+		(strcmp(command_line,"-demog_ncomp_need") == 0) ||
+		(strcmp(command_line,"-demog_mic_rf") == 0) ||
+		(strcmp(command_line,"-demog_mic_first") == 0) ||
+		(strcmp(command_line,"-demog_nit_k") == 0) ||
+		(strcmp(command_line,"-demog_ad") == 0) ||
+		(strcmp(command_line,"-demog_denit_hot") == 0) ||
+		(strcmp(command_line,"-demog_ripdenit") == 0) ||
 		(strcmp(command_line,"-demog_nsplit") == 0) ||
 		(strcmp(command_line,"-demog_nstore_reg") == 0) ||
 		(strcmp(command_line,"-demog_ncap") == 0) ||
 		(strcmp(command_line,"-demog_medlyn") == 0) ||
 		(strcmp(command_line,"-demog_wetcanopy") == 0) ||
+		(strcmp(command_line,"-demog_rootcap") == 0) ||
+		(strcmp(command_line,"-demog_nprod") == 0) ||
 		(strcmp(command_line,"-soilE_litter") == 0) ||
 		(strcmp(command_line,"-demog_diurnal") == 0) ||
 		(strcmp(command_line,"-demog_trs") == 0) ||

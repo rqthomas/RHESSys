@@ -26,6 +26,10 @@ CLM seed-dispersal/MPI modules FATES expects from a climate model) and the host 
   by the host (`-demog_browse <rate> <height m> <PFT list>`). Previous patch: rhessys_host_patches.patch.pre_browse
 - phenology fix: growing degree days also accumulate in the `nevercold` state, so a site whose
   cold leaf-off comes more than 400 days after the previous one still leafs out (EDPhysiologyMod)
+- inventory cohort age fix (2026-11-08): FatesInventoryInitMod sets `temp_cohort%coage = 0` (the stock
+  code never sets it, so inventory cohorts carry uninitialised memory, often NaN; a NaN coage fails every
+  fusion test in fuse_cohorts, and a stand with more size classes than fates_maxcohort aborts with
+  "exceeded reasonable expectation of cohort fusion"). Previous patch: rhessys_host_patches.patch.pre_coage
 
 With the hooks unused, FATES behaves like the stock tag. Apply from the FATES source folder:
 

@@ -135,6 +135,9 @@ void compute_stream_temperature(struct stream_network_object *reach,
 	f_oh = p->c_overhang * in->h_can / w_s;
 	if (f_oh > 1.0) f_oh = 1.0;
 	S = f_oh * (1.0 - exp(-in->k_ext * in->pai));
+	/* shortwave at the water surface below the canopy (light for benthic algae, compute_stream_bgc) */
+	reach->Kdown_open = (in->Kdown > 0.0) ? in->Kdown : 0.0;
+	reach->light_surf = (1.0 - S) * reach->Kdown_open;
 
 	/*--------------------------------------------------------------*/
 	/*	steady state with surface exchange, linearized once	*/

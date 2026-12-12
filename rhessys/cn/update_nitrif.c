@@ -158,6 +158,12 @@ int update_nitrif(
 		/*--------------------------------------------------------------*/
 		
 		nitrify = nitrif_proportion * water_scalar * T_scalar * N_scalar * pH_scalar * MAX_RATE * ns_soil->sminn * 1000.0; 
+		/* -demog_nit_k (FATES mode 3; 2026-11-13): ELM-style first-order nitrification, k_nitr_max (1/day) x the
+		   same water / temperature / pH scalars x the NH4 pool (ELM NitrifDenitrifMod: 0.1/day, no NH4 saturation
+		   term); NH4 left over after plant uptake and immobilization stays NH4 for the next day instead of being
+		   nitrified at up to MAX_RATE. In g (the line below converts to kg). */
+		if (rhessys_nit_k >= 0.0)
+			nitrify = rhessys_nit_k * min(1.0, water_scalar) * min(1.0, T_scalar) * min(1.0, pH_scalar) * ns_soil->sminn * 1000.0;
 
 	} /* end mineralized N available */
 	else

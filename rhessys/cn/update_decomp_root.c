@@ -99,6 +99,8 @@ int update_decomp_root(
 	rfl1s1 = 0.39;
 	rfl2s2 = 0.55;
 	rfl4s3 = 0.29;
+	/* -demog_mic_rf (FATES mode 3; 1 = unchanged): litter -> soil microbial respiration fractions */
+	rfl1s1 *= rhessys_lit_rf_mult; rfl2s2 *= rhessys_lit_rf_mult; rfl4s3 *= rhessys_lit_rf_mult;
 	rfs1s2 = 0.28;
 	rfs2s3 = 0.46;
 	rfs3s4 = 0.55;

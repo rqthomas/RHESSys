@@ -113,12 +113,27 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].demog_restart = 0;
 	command_line[0].fates_mgmtfile[0] = '\0';
 	command_line[0].demog_nneed = 0;
+	command_line[0].demog_ncomp = 1.0;
+	command_line[0].demog_ncomp_need = 0.0;
+	command_line[0].demog_mic_rf = 1.0;
+	command_line[0].demog_mic_first = 0;
+	command_line[0].demog_nit_k = -1.0;
+	command_line[0].demog_ad_f3 = 1.0;
+	command_line[0].demog_ad_f4 = 1.0;
+	command_line[0].demog_dh_mult = 1.0;
+	command_line[0].demog_ripdenit = 0.0;
+	command_line[0].demog_dh_s0 = 0.9;
+	command_line[0].demog_dh_s1 = 1.0;
 	command_line[0].demog_nstore_reg = 0;
 	command_line[0].demog_ncap = 0;
 	command_line[0].demog_nsplit = 0;
 	command_line[0].demog_ncap_mult = 1.0;
 	command_line[0].demog_medlyn = 0;
 	command_line[0].demog_wetcanopy = 0;
+	command_line[0].demog_rootcap = 0;
+	command_line[0].demog_nprod = 0;
+	command_line[0].demog_nlegacy = 0;
+	command_line[0].demog_rootdyn = 0;
 	command_line[0].soilE_litter = 0;
 	command_line[0].demog_diurnal = 1;
 	command_line[0].demog_trs = 0;
@@ -677,6 +692,30 @@ printf("%s ",command_line[0].WUI_filename);
 				command_line[0].soilE_litter = 1;
 				i++;
 			}
+			else if ( strcmp(main_argv[i],"-demog_rootdyn") == 0 ){
+				/* 2026-12-10 (user): host root depth from FATES root C, legacy equation */
+				command_line[0].demog_rootdyn = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_nlegacy") == 0 ){
+				/* legacy-RHESSys-like FATES plant N claim (2026-12-10): potential growth N need + N store refill,
+				   no fine-root capacity; proportional split with immobilization (resolve_sminn_competition) */
+				command_line[0].demog_nlegacy = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_nprod") == 0 ){
+				/* FATES growth N need at the N:C of what is being built (latest daily allocation per organ,
+				   C store counted at N:C 0) instead of the standing-biomass N:C (2026-11-14) */
+				command_line[0].demog_nprod = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_rootcap") == 0 ){
+				/* FATES rooting limited to the RHESSys root zone (bc max_rooting_depth_index = the
+				   adaptor layers above patch rootzone.depth); cap that depth per vegetation type with
+				   the veg def epc.max_root_depth (2026-11-14, ridge root-cap test) */
+				command_line[0].demog_rootcap = 1;
+				i++;
+			}
 			else if ( strcmp(main_argv[i],"-demog_wetcanopy") == 0 ){
 				/* FATES transpiration excludes the daylight spent drying the wet canopy
 				   (legacy canopy_stratum_daily_F rule), not only the rain time */
@@ -724,6 +763,113 @@ printf("%s ",command_line[0].WUI_filename);
 			else if ( strcmp(main_argv[i],"-demog_nneed") == 0 ){
 				/* FATES plant N demand from potential growth, not only root capacity */
 				command_line[0].demog_nneed = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_ncomp_need") == 0 ){
+				/* competition bid = mult x potential growth N need (legacy-like); uptake still <= the FATES claim */
+				if ((i + 1 >= main_argc) || (valid_option(main_argv[i+1]) == 1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_ncomp_need needs <mult>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_ncomp_need = strtod(main_argv[i+1], NULL);
+				if (command_line[0].demog_ncomp_need <= 0.0) {
+					fprintf(stderr,"FATAL ERROR: -demog_ncomp_need <mult> must be > 0\n");
+					exit(EXIT_FAILURE);
+				}
+				i += 2;
+			}
+			else if ( strcmp(main_argv[i],"-demog_ncomp") == 0 ){
+				/* competition-only plant N demand: the plant claim x mult sets the plants' share in the
+				   plant / microbe split of mineral N; actual uptake stays <= the claim (legacy-like competition) */
+				if ((i + 1 >= main_argc) || (valid_option(main_argv[i+1]) == 1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_ncomp needs <mult>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_ncomp = strtod(main_argv[i+1], NULL);
+				if (command_line[0].demog_ncomp < 1.0) {
+					fprintf(stderr,"FATAL ERROR: -demog_ncomp <mult> must be >= 1\n");
+					exit(EXIT_FAILURE);
+				}
+				i += 2;
+			}
+			else if ( strcmp(main_argv[i],"-demog_mic_rf") == 0 ){
+				/* multiplier on the litter -> soil microbial respiration fractions (rfl1s1, rfl2s2, rfl4s3) */
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: multiplier not specified after -demog_mic_rf\n");
+					exit(EXIT_FAILURE);
+				} /*end if*/
+				command_line[0].demog_mic_rf = strtod(main_argv[i], NULL);
+				if ((command_line[0].demog_mic_rf <= 0.0) || (command_line[0].demog_mic_rf > 1.5)) {
+					fprintf(stderr,"FATAL ERROR: -demog_mic_rf must be in (0, 1.5]\n");
+					exit(EXIT_FAILURE);
+				}
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_ad") == 0 ){
+				/* accelerated decomposition spin-up (ELM AD): soil3 and soil4 decay rates x f3, f4 */
+				if ((i + 2 >= main_argc) || (valid_option(main_argv[i+1]) == 1) || (valid_option(main_argv[i+2]) == 1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_ad needs <soil3 factor> <soil4 factor>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_ad_f3 = strtod(main_argv[i+1], NULL);
+				command_line[0].demog_ad_f4 = strtod(main_argv[i+2], NULL);
+				if ((command_line[0].demog_ad_f3 < 1.0) || (command_line[0].demog_ad_f4 < 1.0)) {
+					fprintf(stderr,"FATAL ERROR: -demog_ad factors must be >= 1\n");
+					exit(EXIT_FAILURE);
+				}
+				i += 3;
+			}
+			else if ( strcmp(main_argv[i],"-demog_denit_hot") == 0 ){
+				/* saturation hot spots: denitrification x a factor ramped 1 -> mult as root-zone saturation goes S0 -> S1 */
+				if ((i + 3 >= main_argc) || (valid_option(main_argv[i+1]) == 1) || (valid_option(main_argv[i+2]) == 1)
+				    || (valid_option(main_argv[i+3]) == 1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_denit_hot needs <mult> <S0> <S1>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_dh_mult = strtod(main_argv[i+1], NULL);
+				command_line[0].demog_dh_s0 = strtod(main_argv[i+2], NULL);
+				command_line[0].demog_dh_s1 = strtod(main_argv[i+3], NULL);
+				if ((command_line[0].demog_dh_mult < 1.0) || (command_line[0].demog_dh_s0 < 0.0)
+				    || (command_line[0].demog_dh_s1 <= command_line[0].demog_dh_s0) || (command_line[0].demog_dh_s1 > 1.0)) {
+					fprintf(stderr,"FATAL ERROR: -demog_denit_hot needs mult >= 1 and 0 <= S0 < S1 <= 1\n");
+					exit(EXIT_FAILURE);
+				}
+				i += 4;
+			}
+			else if ( strcmp(main_argv[i],"-demog_ripdenit") == 0 ){
+				/* riparian / hyporheic NO3 sink: a share of the NO3 entering each stream reach (patch lateral +
+				   hillslope groundwater) is denitrified at channel entry (compute_stream_routing.c); acts only on N
+				   that has left the soil, so plant uptake is untouched */
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: fraction not specified after -demog_ripdenit\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_ripdenit = strtod(main_argv[i], NULL);
+				if ((command_line[0].demog_ripdenit < 0.0) || (command_line[0].demog_ripdenit > 1.0)) {
+					fprintf(stderr,"FATAL ERROR: -demog_ripdenit needs a fraction 0..1\n");
+					exit(EXIT_FAILURE);
+				}
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_nit_k") == 0 ){
+				/* ELM-style nitrification: k (1/day) x water x temperature x pH scalars x NH4 pool */
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: rate not specified after -demog_nit_k\n");
+					exit(EXIT_FAILURE);
+				} /*end if*/
+				command_line[0].demog_nit_k = strtod(main_argv[i], NULL);
+				if ((command_line[0].demog_nit_k < 0.0) || (command_line[0].demog_nit_k > 1.0)) {
+					fprintf(stderr,"FATAL ERROR: -demog_nit_k must be in [0, 1] per day\n");
+					exit(EXIT_FAILURE);
+				}
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_mic_first") == 0 ){
+				/* microbial immobilization is served before plant uptake */
+				command_line[0].demog_mic_first = 1;
 				i++;
 			}
 			else if ( strcmp(main_argv[i],"-demog_wood_resp") == 0 ){
@@ -1816,6 +1962,39 @@ printf("%s ",command_line[0].WUI_filename);
 		fprintf(stderr, "FATAL ERROR: -demog_litter_direct needs -demog <params> 3\n");
 		exit(EXIT_FAILURE);
 	}
+	/* -demog_ad (accelerated decomposition spin-up) also works with legacy vegetation (2026-11-13) */
+	if (((command_line[0].demog_mic_rf != 1.0) || command_line[0].demog_mic_first || (command_line[0].demog_nit_k >= 0.0)
+	     || (command_line[0].demog_dh_mult != 1.0))
+	    && (command_line[0].demog_flag != 3)) {
+		fprintf(stderr, "FATAL ERROR: -demog_mic_rf / -demog_mic_first / -demog_nit_k / -demog_denit_hot need -demog <params> 3\n");
+		exit(EXIT_FAILURE);
+	}
+	if ((command_line[0].demog_ripdenit > 0.0) && (command_line[0].demog_flag == 0)) {
+		fprintf(stderr, "FATAL ERROR: -demog_ripdenit is for FATES runs (needs -demog)\n");
+		exit(EXIT_FAILURE);
+	}
+	if (command_line[0].demog_ripdenit > 0.0)
+		fprintf(stderr, "riparian NO3 sink: %.3g of the NO3 entering stream reaches denitrified at channel entry (-demog_ripdenit)\n",
+			command_line[0].demog_ripdenit);
+	rhessys_lit_rf_mult = command_line[0].demog_mic_rf;
+	rhessys_mic_first = command_line[0].demog_mic_first;
+	rhessys_nit_k = command_line[0].demog_nit_k;
+	rhessys_dh_mult = command_line[0].demog_dh_mult;
+	rhessys_dh_s0 = command_line[0].demog_dh_s0;
+	rhessys_dh_s1 = command_line[0].demog_dh_s1;
+	if (rhessys_dh_mult != 1.0)
+		fprintf(stderr, "FATES host: denitrification x 1 -> %.3g as root-zone saturation rises %.2f -> %.2f (-demog_denit_hot)\n",
+			rhessys_dh_mult, rhessys_dh_s0, rhessys_dh_s1);
+	rhessys_ad_f3 = command_line[0].demog_ad_f3;
+	rhessys_ad_f4 = command_line[0].demog_ad_f4;
+	if ((rhessys_ad_f3 != 1.0) || (rhessys_ad_f4 != 1.0))
+		fprintf(stderr, "accelerated decomposition spin-up, soil3 x %.3g, soil4 x %.3g (-demog_ad)\n", rhessys_ad_f3, rhessys_ad_f4);
+	if (command_line[0].demog_nit_k >= 0.0)
+		fprintf(stderr, "FATES host: nitrification = %.3g /day x water x temperature x pH scalars x NH4 pool (-demog_nit_k)\n", command_line[0].demog_nit_k);
+	if (command_line[0].demog_mic_rf != 1.0)
+		fprintf(stderr, "FATES host: litter -> soil microbial respiration fractions x %.3g (-demog_mic_rf)\n", command_line[0].demog_mic_rf);
+	if (command_line[0].demog_mic_first)
+		fprintf(stderr, "FATES host: microbial immobilization served before plant uptake (-demog_mic_first)\n");
 	if ((command_line[0].demog_wood_resp > 0.0) && (command_line[0].demog_flag != 3)) {
 		fprintf(stderr, "FATAL ERROR: -demog_wood_resp needs -demog <params> 3\n");
 		exit(EXIT_FAILURE);

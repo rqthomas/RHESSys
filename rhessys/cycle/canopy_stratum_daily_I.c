@@ -361,6 +361,9 @@ void	canopy_stratum_daily_I(
 		patch[0].cdf.leafc_to_litr3c, patch[0].cdf.leafc_to_litr4c };
 	double pre_ln[4] = { patch[0].ndf.leafn_to_litr1n, patch[0].ndf.leafn_to_litr2n,
 		patch[0].ndf.leafn_to_litr3n, patch[0].ndf.leafn_to_litr4n };
+	/* -demog_rootdyn: the root depth comes from FATES (veg_host apply_structure), so the legacy
+	   update from the unused shadow root C must not overwrite it */
+	double rz_keep = stratum[0].rootzone.depth;
 	update_phenology( zone, &(stratum[0].epv),
 		stratum[0].defaults[0][0].epc,
 		&(stratum[0].phen),
@@ -385,6 +388,8 @@ void	canopy_stratum_daily_I(
 		command_line[0].grow_flag,
 		command_line[0].multiscale_flag,
 		patch[0].landuse_defaults[0][0].msr_shading_flag);
+	if ((command_line[0].demog_flag == 3) && command_line[0].demog_rootdyn)
+		stratum[0].rootzone.depth = rz_keep;
 	/*--------------------------------------------------------------*/
 	/*	stream-side patches: the share of today's leaf litterfall	*/
 	/*	that lands in the channel leaves the litter pools as stream */

@@ -56,6 +56,9 @@ static void dummy_veg_leaf_export(int *s, double *v) { int k; (void)s; for (k = 
 static void dummy_veg_set_litter_direct(int *f) { (void)f; }
 static void dummy_veg_litter_dcmp(int *s, double *v) { int k; (void)s; for (k = 0; k < 30; k++) v[k] = 0.0; }
 static void dummy_veg_cwd_frac(double *v) { v[0] = 0.0; v[1] = 0.0; }
+static void dummy_veg_mgmt_slash(int *s, double *v) { (void)s; v[0] = v[1] = v[2] = 0.0; }
+static void dummy_veg_mgmt_rsv(int *s, int *m, double *v) { (void)s; (void)m; (void)v; }
+static void dummy_veg_mgmt_sroot(int *s, int *m, double *v) { (void)s; (void)m; (void)v; }
 static void dummy_veg_init_site(int *site, int *patch_id, double *lat, struct veg_bc *bc)
 { (void)site; (void)patch_id; (void)lat; (void)bc; }
 static void dummy_veg_coldstart(struct veg_out *out) { (void)out; }
@@ -108,6 +111,9 @@ veg_leaf_export_t   p_veg_leaf_export   = dummy_veg_leaf_export;
 veg_set_litter_direct_t p_veg_set_litter_direct = dummy_veg_set_litter_direct;
 veg_litter_dcmp_t   p_veg_litter_dcmp   = dummy_veg_litter_dcmp;
 veg_cwd_frac_t      p_veg_cwd_frac      = dummy_veg_cwd_frac;
+veg_mgmt_slash_t    p_veg_mgmt_slash    = dummy_veg_mgmt_slash;
+veg_mgmt_rsv_t      p_veg_mgmt_rsv      = dummy_veg_mgmt_rsv;
+veg_mgmt_sroot_t    p_veg_mgmt_sroot    = dummy_veg_mgmt_sroot;
 
 #ifdef FATES
 /* FATES Fortran BIND(C) entry points (names match rhessys_veg.h _VEG_*).   */
@@ -143,6 +149,9 @@ void rhessys_veg_leaf_export(int *s, double *v);
 void rhessys_veg_set_litter_direct(int *f);
 void rhessys_veg_litter_dcmp(int *s, double *v);
 void rhessys_veg_cwd_frac(double *v);
+void rhessys_veg_mgmt_slash(int *s, double *v);
+void rhessys_veg_mgmt_rsv(int *s, int *m, double *v);
+void rhessys_veg_mgmt_sroot(int *s, int *m, double *v);
 void rhessys_veg_coldstart(struct veg_out *out_all);
 void rhessys_veg_init_site(int *site, int *patch_id, double *lat, struct veg_bc *bc);
 void rhessys_veg_set_time(struct veg_time *t);
@@ -195,6 +204,9 @@ int prime_veg(const char *which)
         p_veg_set_litter_direct = dummy_veg_set_litter_direct;
         p_veg_litter_dcmp   = dummy_veg_litter_dcmp;
         p_veg_cwd_frac      = dummy_veg_cwd_frac;
+        p_veg_mgmt_slash    = dummy_veg_mgmt_slash;
+        p_veg_mgmt_rsv      = dummy_veg_mgmt_rsv;
+        p_veg_mgmt_sroot    = dummy_veg_mgmt_sroot;
         return 0;
     }
 
@@ -238,6 +250,9 @@ int prime_veg(const char *which)
         p_veg_set_litter_direct = rhessys_veg_set_litter_direct;
         p_veg_litter_dcmp   = rhessys_veg_litter_dcmp;
         p_veg_cwd_frac      = rhessys_veg_cwd_frac;
+        p_veg_mgmt_slash    = rhessys_veg_mgmt_slash;
+        p_veg_mgmt_rsv      = rhessys_veg_mgmt_rsv;
+        p_veg_mgmt_sroot    = rhessys_veg_mgmt_sroot;
         fprintf(stderr, "RHESSys vegetation backend: FATES\n");
         return 0;
 #else

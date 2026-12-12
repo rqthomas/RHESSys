@@ -31,6 +31,12 @@
 #include <math.h>
 #include "rhessys.h"
 #include "phys_constants.h"
+/* FATES-only switches (construct_command_line.c sets them; defaults leave legacy unchanged) */
+double rhessys_lit_rf_mult = 1.0;	/* -demog_mic_rf */
+int rhessys_mic_first = 0;		/* -demog_mic_first */
+double rhessys_nit_k = -1.0;
+double rhessys_ad_f3 = 1.0, rhessys_ad_f4 = 1.0;
+double rhessys_dh_mult = 1.0, rhessys_dh_s0 = 0.9, rhessys_dh_s1 = 1.0;	/* -demog_denit_hot */	/* -demog_ad (accelerated soil3 / soil4 decomposition) */		/* -demog_nit_k (1/day; < 0 = RHESSys nitrification) */
 
 int resolve_sminn_competition(
 							  struct  soil_n_object   *ns_soil,
@@ -87,8 +93,18 @@ int resolve_sminn_competition(
 	plant growth demands, so these two demands compete for available
 		soil mineral N */
 		ns_soil->nlimit = 1;
+		if (rhessys_mic_first) {
+		/* -demog_mic_first: microbes are served first, from the N outside the root zone and then
+		   from the root zone; plants get what is left in the root zone */
+			double outside = sum_avail - sum_avail_plant;
+			double immob = min(ndf->potential_immob, sum_avail);
+			actual_immob_inroot = max(0.0, immob - outside);
+			actual_uptake = max(0.0, min(ndf->plant_potential_ndemand, sum_avail_plant - actual_immob_inroot));
+		}
+		else {
 		actual_immob_inroot = (sum_avail_plant) * (ndf->potential_immob/sum_ndemand);
 		actual_uptake = sum_avail_plant - actual_immob_inroot;
+		}
 		if (ndf->potential_immob == 0)
 			ns_soil->fract_potential_immob = 0.0;
 		else { 
