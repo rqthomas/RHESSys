@@ -1294,7 +1294,10 @@ void		patch_daily_F(
 	patch[0].fertilizer_NH4 += fertilizer_NH4;
 	//patch[0].surface_NO3 += zone[0].ndep_NO3;
 	patch[0].surface_NO3 += 0.5 * patch[0].NO3_throughfall;
-	patch[0].surface_NH4 += zone[0].ndep_NH4;
+	/* NH4 deposition goes to the soil mineral N pool (where adsorption, nitrification
+	   and uptake act); left in surface_NH4 it drained to groundwater at
+	   sat_to_gw_coeff per day, bypassing the soil */
+	patch[0].soil_ns.sminn += zone[0].ndep_NH4;
 
 	/*--------------------------------------------------------------*/
 	/*	a certain amount of surface_N is incorporated into the */
