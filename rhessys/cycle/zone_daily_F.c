@@ -126,6 +126,7 @@
 #include "rhessys.h"
 #include "phys_constants.h"
 #include "functions.h"
+#define ZONE_RH_MIN 0.01	/* minimum zone relative humidity when vpd is input */
 
 
 void		zone_daily_F(
@@ -495,6 +496,23 @@ void		zone_daily_F(
 	else {
 		double es = compute_saturation_vapor_pressure(zone[0].metv.tavg);
 		zone[0].e_dewpoint = es - zone[0].metv.vpd;
+		/*--------------------------------------------------------------*/
+		/* Safety floor: vapour pressure at least ZONE_RH_MIN of	*/
+		/* saturation. An input vpd can exceed es(tavg) (e.g. on cold	*/
+		/* days at high zones), giving negative humidity and NaN	*/
+		/* longwave (pow of e_dewpoint to 0.5 and non-integer powers). */
+		/*--------------------------------------------------------------*/
+		if (zone[0].e_dewpoint < ZONE_RH_MIN * es) {
+			static int warned = 0;
+			if (!warned) {
+				fprintf(stderr, "NOTE: zone %d day vpd %.1f Pa > saturation %.1f Pa at tavg %.2f C; "
+					"vapour pressure floored at %.0f%% of saturation (reported once)\n",
+					zone[0].ID, zone[0].metv.vpd, es, zone[0].metv.tavg, 100.0 * ZONE_RH_MIN);
+				warned = 1;
+			}
+			zone[0].e_dewpoint = ZONE_RH_MIN * es;
+			zone[0].metv.vpd = es - zone[0].e_dewpoint;
+		}
 		zone[0].relative_humidity = zone[0].e_dewpoint / es;
 	}
 	/*-------------------------------------------------------------------*/
