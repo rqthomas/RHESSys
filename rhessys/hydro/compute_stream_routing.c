@@ -81,7 +81,7 @@ double  compute_stream_routing(struct command_line_object *command_line,
 	
 
 	struct patch_object *patch;
-	/* Cleanup note: removed unused local hillslope. */
+	struct hillslope_object *hillslope;
 
 	/*--------------------------------------------------------------*/
 	/* route water from top to bottom				*/
@@ -108,16 +108,14 @@ double  compute_stream_routing(struct command_line_object *command_line,
 	
 	}
 
-/* for now turn off routing of deep groundwater because we don't know how to allocate across reaches and will
-double count this way */
-/*
+/* route hillslope groundwater base flow through the reaches: each hillslope's base_flow enters the
+   reach(es) listing it as a neighbour hill (hillslope reach_ID-1 or reach_ID). A hillslope that
+   neighbours two reaches would be counted twice, so stream tables should give each hillslope one reach */
 		for (j=0; j <stream_network[i].num_neighbour_hills; j++) {
 			hillslope=stream_network[i].neighbour_hill[j];
 			lateral_input_flow += (hillslope[0].base_flow)*hillslope[0].area/dt/(stream_network[i].length); //unit:m2/s
-			sum+= (hillslope[0].base_flow)*hillslope[0].area;
 						
 		}
-*/
           
 	   /*calulate alfa from manning conductivity, wetperimeter, and streamslope*/
            if(stream_network[i].stream_slope <=0 ) stream_network[i].stream_slope=0.01;
