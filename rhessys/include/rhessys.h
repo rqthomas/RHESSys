@@ -1270,6 +1270,12 @@ struct	soil_default
 	double  NO3_adsorption_rate;				/* kg /kg soil */
 	double  NH4_adsorption_rate;				/* kg /kg soil */
 	double  denitrif_proportion;				/* (DIM) 0-1 */
+	double  soil_erodibility_K;             /* USLE K-factor (kg h / MJ mm); 0 = no erosion */
+	double  cover_canopy_k;                 /* canopy cover in the erosion C factor: cover = 1 - exp(-k * LAI) (default 0.5) */
+	double	cover_litter_a;				/* m2/kgC: litter cover term in the erosion C factor, exp(-a * litter C) (0 = off) */
+	double	splash_saturated_factor;	/* 0-1: rainsplash multiplier on days the soil is saturated to the surface (water film shields the soil; 1 = off) */
+	double	sediment_OC_mixing_mass;		/* kg soil/m2: eroded sediment takes the fraction rainsplash/mass of each soil pool (0 = use sediment_OC_frac) */
+	double	sediment_OC_frac;				/* kgC/kg sediment: soil organic C detached with eroded sediment (0 = off) */
 	double	soil_riparian;				/* 1 = riparian patch: with -gwtoriparian, hillslope groundwater discharges into these patches' saturated zone (soil ID 42 is also riparian, as before) */
 	double  nitrif_proportion;				/* (DIM) 0-1, scales maximum nitrification rate */
 	double  nitrif_NH4_coef;				/* 1/ppm - NH4 dependence of nitrification, N_scalar = 1 - exp(-coef x NH4 ppm); half-saturation ln2/coef ppm (0.0105 default, ~66 ppm, agricultural soils) */
@@ -1991,6 +1997,12 @@ struct patch_object
         double  streamflow_DON;         /* kgN/m2/day   */
         double  streamflow_NO3;         /* kg/m2/day    */
         double  streamflow_NH4;         /* kg/m2/day    */
+        double  surface_sediment;       /* kg/m2 - mobilized sediment pool */
+        double  streamflow_sediment;    /* kg/m2/day - daily sediment flux to stream */
+        double  surface_sedC;           /* kgC/m2 - soil organic C carried by surface_sediment (state) */
+        double  surface_sedN;           /* kgN/m2 - soil organic N carried by surface_sediment (state) */
+        double  streamflow_sedC;        /* kgC/m2/day - sediment-borne organic C delivered to the stream */
+        double  streamflow_sedN;        /* kgN/m2/day */
         double  road_cut_depth;         /* m */
         double  rain_throughfall;       /* m water      */
         double  recharge;       /* m water      */

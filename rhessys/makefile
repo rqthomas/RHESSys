@@ -211,6 +211,7 @@ $(OBJ)/compute_potential_N_uptake_Dickenson.o \
 $(OBJ)/compute_potential_N_uptake_Waring.o \
 $(OBJ)/compute_potential_N_uptake_combined.o \
 $(OBJ)/compute_potential_decomp.o \
+$(OBJ)/compute_sediment_detachment.o \
 $(OBJ)/compute_potential_decomp_root.o \
 $(OBJ)/compute_potential_exfiltration.o \
 $(OBJ)/compute_potential_rain_interception.o \
@@ -1098,6 +1099,8 @@ $(OBJ)/compute_growth_resp.o: cn/compute_growth_resp.c
 	$(CC) -c $(CFLAGS) -I include cn/compute_growth_resp.c -o $(OBJ)/compute_growth_resp.o
 $(OBJ)/compute_prop_alloc_daily.o: cn/compute_prop_alloc_daily.c
 	$(CC) -c $(CFLAGS) -I include cn/compute_prop_alloc_daily.c -o $(OBJ)/compute_prop_alloc_daily.o
+$(OBJ)/compute_sediment_detachment.o: cn/compute_sediment_detachment.c
+	$(CC) -c $(CFLAGS) -I include cn/compute_sediment_detachment.c -o $(OBJ)/compute_sediment_detachment.o
 $(OBJ)/compute_potential_decomp.o: cn/compute_potential_decomp.c
 	$(CC) -c $(CFLAGS) -I include cn/compute_potential_decomp.c -o $(OBJ)/compute_potential_decomp.o
 $(OBJ)/compute_potential_decomp_root.o: cn/compute_potential_decomp_root.c

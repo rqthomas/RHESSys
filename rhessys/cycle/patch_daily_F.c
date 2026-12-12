@@ -288,6 +288,11 @@ void		patch_daily_F(
 		double,
 		double);
 
+	void compute_sediment_detachment(
+		struct patch_object *,
+		struct zone_object *,
+		struct command_line_object *);
+
 	int	update_denitrif(
 		struct  soil_c_object   *,
 		struct  soil_n_object   *,
@@ -2548,6 +2553,11 @@ if ( command_line[0].verbose_flag == -5 ){
 	(void)dum;
 	(void)water_below_field_cap;
 	(void)tmpwind;
+
+	/*--------------------------------------------------------------*/
+	/* Daily sediment detachment (soil_erodibility_K > 0)           */
+	/*--------------------------------------------------------------*/
+	compute_sediment_detachment(patch, zone, command_line);
 
 	return;
 } /*end patch_daily_F.c*/

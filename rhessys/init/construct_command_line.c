@@ -361,7 +361,8 @@ printf("%s ",command_line[0].WUI_filename);
 			/*-------------------------------------------------*/
 			/*	-spinmode <ndep_mult> <years>: for the first	*/
 			/*	<years> years of the run N deposition is	*/
-			/*	multiplied by <ndep_mult> (accelerated spin-up)	*/
+			/*	multiplied by <ndep_mult> and erosion detachment	*/
+			/*	is off (accelerated spin-up)			*/
 			/*-------------------------------------------------*/
 			else if ( strcmp(main_argv[i],"-spinmode") == 0 ){
 				if ((i + 2 >= main_argc) || (valid_option(main_argv[i+1]) == 1) || (valid_option(main_argv[i+2]) == 1)) {
@@ -375,7 +376,7 @@ printf("%s ",command_line[0].WUI_filename);
 					exit(EXIT_FAILURE);
 				}
 				command_line[0].spinmode_flag = 1;
-				printf("Spin-up mode: N deposition x %g for the first %g years\n",
+				printf("Spin-up mode: N deposition x %g and erosion off for the first %g years\n",
 					command_line[0].spin_ndep_mult, command_line[0].spin_years);
 				i += 3;
 			}/* end if */

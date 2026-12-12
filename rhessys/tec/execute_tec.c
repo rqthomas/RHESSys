@@ -321,7 +321,7 @@ void	execute_tec(
 							+ (long) (command_line[0].spin_years * 365.25 + 0.5);
 					command_line[0].spin_active = (julday(current_date) < command_line[0].spin_end_julday) ? 1 : 0;
 					if (was_active && !command_line[0].spin_active)
-						printf("\nSpin-up mode ended on %d-%d-%d: normal N deposition\n",
+						printf("\nSpin-up mode ended on %d-%d-%d: normal N deposition, erosion on\n",
 							current_date.year, current_date.month, current_date.day);
 				}
                 world_daily_I(

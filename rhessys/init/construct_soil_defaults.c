@@ -296,6 +296,16 @@ struct soil_default *construct_soil_defaults(
 		default_object_list[i].ash_pct_soluble_DON = getDoubleParam(&paramCnt, &paramPtr, "ash_pct_soluble_DON", "%lf", 0.05, 1);
 	
 		/*--------------------------------------------------------------*/
+		/*--------------------------------------------------------------*/
+		/*      Sediment erosion parameters                             */
+		/*--------------------------------------------------------------*/
+		default_object_list[i].soil_erodibility_K = getDoubleParam(&paramCnt, &paramPtr, "soil_erodibility_K", "%lf", 0.0, 1);
+		default_object_list[i].cover_canopy_k = getDoubleParam(&paramCnt, &paramPtr, "cover_canopy_k", "%lf", 0.5, 1);
+		default_object_list[i].cover_litter_a = getDoubleParam(&paramCnt, &paramPtr, "cover_litter_a", "%lf", 0.0, 1);
+		default_object_list[i].splash_saturated_factor = getDoubleParam(&paramCnt, &paramPtr, "splash_saturated_factor", "%lf", 1.0, 1);
+		default_object_list[i].sediment_OC_mixing_mass = getDoubleParam(&paramCnt, &paramPtr, "sediment_OC_mixing_mass", "%lf", 0.0, 1);
+		default_object_list[i].sediment_OC_frac = getDoubleParam(&paramCnt, &paramPtr, "sediment_OC_frac", "%lf", 0.0, 1);
+
 		/*		Close the ith default file.								*/
 		/*--------------------------------------------------------------*/
 

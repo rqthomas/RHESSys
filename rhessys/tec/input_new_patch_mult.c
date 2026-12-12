@@ -332,6 +332,8 @@
 	if (fabs(ltmp - NULLVAL) >= ZERO)  patch[0].surface_DOC = ltmp * patch[0].surface_DOC;
 	ltmp = getDoubleWorldfile(&paramCnt,&paramPtr,"surface_DON","%lf",1,1);
 	if (fabs(ltmp - NULLVAL) >= ZERO)  patch[0].surface_DON = ltmp * patch[0].surface_DON;
+	ltmp = getDoubleWorldfile(&paramCnt,&paramPtr,"surface_sediment","%lf",1,1);
+	if (fabs(ltmp - NULLVAL) >= ZERO)  patch[0].surface_sediment = ltmp * patch[0].surface_sediment;
 	ltmp = getDoubleWorldfile(&paramCnt,&paramPtr,"litter.NO3_stored","%lf",1,1);
 	if (fabs(ltmp - NULLVAL) >= ZERO)  patch[0].litter.NO3_stored = ltmp * patch[0].litter.NO3_stored;
 	dtmp = getIntWorldfile(&paramCnt,&paramPtr,"patch_n_basestations","%d",patch[0].num_base_stations,1);
