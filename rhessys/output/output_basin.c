@@ -58,6 +58,7 @@ void output_basin(int routing_flag,
 	double asnowpack, aperc_snow, asnowmelt;
 	double atranspiration;
 	double astreamflow;
+	double	astreamflow_sediment;
 	double asublimation, acanopysubl;
 	double asat_area, adetention_store;
 	double apsn, anppcum, alai, acrain, acsnow;
@@ -106,6 +107,7 @@ void output_basin(int routing_flag,
 	alitter_store = 0.0;
 	atranspiration = 0.0;
 	astreamflow = 0.0;
+	astreamflow_sediment = 0.0;
 	arecharge = 0.0;
 	apsn = 0.0;
 	anppcum = 0.0;
@@ -229,6 +231,7 @@ void output_basin(int routing_flag,
 				{
 					if (patch[0].drainage_type == STREAM)
 						astreamflow += patch[0].streamflow * patch[0].area;
+					astreamflow_sediment += patch[0].streamflow_sediment * patch[0].area;
 					areturn_flow += patch[0].return_flow * patch[0].area;
 					abase_flow += patch[0].base_flow * patch[0].area;
 				}
@@ -305,6 +308,7 @@ void output_basin(int routing_flag,
 	alitter_cap /= aarea;
 	atranspiration /= aarea;
 	astreamflow /= aarea;
+	astreamflow_sediment /= aarea;
 	apsn /= aarea;
 	anppcum /= aarea;
 	alai /= aarea;
@@ -378,7 +382,7 @@ void output_basin(int routing_flag,
 	var_trans /= aarea;
 	var_acctrans /= aarea;
 
-	fprintf(outfile, "%ld %ld %ld %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf\n",
+	fprintf(outfile, "%ld %ld %ld %d %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf %lf\n",
 			date.day,
 			date.month,
 			date.year,
@@ -454,6 +458,7 @@ void output_basin(int routing_flag,
 			aLE_snow,
 			acLstar,
 			acdrip * 1000,
-			acga * 1000);
+			acga * 1000,
+			astreamflow_sediment);
 	return;
 } /*end output_basin*/
