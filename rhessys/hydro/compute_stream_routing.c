@@ -96,6 +96,8 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		Qin=0.0;
 		previous_lateral_input=0.0;
 		length=0.0;
+		/* guard: ensure length > 0 before dividing by it below */
+		if(stream_network[i].length <= 0) stream_network[i].length = 1.0;
 		initial_flow=0.0;
 	   for (j=0; j <stream_network[i].num_lateral_inputs; j++) {
 	            patch=stream_network[i].lateral_inputs[j];

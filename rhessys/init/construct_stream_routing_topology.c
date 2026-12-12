@@ -161,8 +161,11 @@ struct stream_list_object construct_stream_routing_topology(
 			stream_network_ini[i].neighbour_hill[1] = find_hillslope_in_basin(stream_network_ini[i].reach_ID,basin);
 		}
 		else if(neighbour_hill_count_0==1)stream_network_ini[i].neighbour_hill[0] = find_hillslope_in_basin(stream_network_ini[i].reach_ID-1,basin);
-		else stream_network_ini[i].neighbour_hill[0] = find_hillslope_in_basin(stream_network_ini[i].reach_ID,basin);
-        hillslope=stream_network_ini[i].neighbour_hill[0];
+		else if(neighbour_hill_count_1==1)stream_network_ini[i].neighbour_hill[0] = find_hillslope_in_basin(stream_network_ini[i].reach_ID,basin);
+		/* a reach with no hillslope IDs reach_ID-1 / reach_ID among its patches (e.g. a lake
+		   part split off a reach at the reservoir edge) gets no hillslope groundwater; the list
+		   is empty, so do not write into it (was an out-of-bounds write) */
+        hillslope = (neighbour_hill_num > 0) ? stream_network_ini[i].neighbour_hill[0] : NULL;
 		/* Cleanup note: hillslope is retained for diagnostics and intentionally unused. */
 		(void)hillslope;
         stream_network_ini[i].num_neighbour_hills=neighbour_hill_num;
