@@ -73,3 +73,11 @@ Testing/*.params
 callgrind.out
 gmon.out
 output.png
+
+# CCR build products (Fortran modules, model binaries, build logs, FATES build dirs, patch backups)
+*.mod
+rhessys7.5_*
+build_*.log
+objects/
+lib/
+*.patch.pre_*
