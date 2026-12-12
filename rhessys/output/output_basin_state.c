@@ -56,15 +56,15 @@ void	output_basin_state(
 	fprintf(outfile,"\n   ");
 	fprintf(outfile,"%-30d %s",basin[0].ID, "basin_ID");
 	fprintf(outfile,"\n   ");
-	fprintf(outfile,"%-30.8f %s",basin[0].x, "x");
+	fprintf(outfile,"%-30.17g %s",basin[0].x, "x");
 	fprintf(outfile,"\n   ");
-	fprintf(outfile,"%-30.8f %s",basin[0].y, "y");
+	fprintf(outfile,"%-30.17g %s",basin[0].y, "y");
 	fprintf(outfile,"\n   ");
-	fprintf(outfile,"%-30.8f %s",basin[0].z, "z");
+	fprintf(outfile,"%-30.17g %s",basin[0].z, "z");
 	fprintf(outfile,"\n   ");
 	fprintf(outfile,"%-30d %s",basin[0].defaults[0][0].ID, "basin_parm_ID");
 	fprintf(outfile,"\n   ");
-	fprintf(outfile,"%-30.8f %s",basin[0].latitude, "latitude");
+	fprintf(outfile,"%-30.17g %s",basin[0].latitude, "latitude");
 	fprintf(outfile,"\n   ");
 	fprintf(outfile,"%-30d %s",basin[0].num_base_stations, "basin_n_basestations");
 	for (i=0; i < basin[0].num_base_stations; i++){
