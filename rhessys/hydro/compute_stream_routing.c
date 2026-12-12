@@ -119,7 +119,9 @@ double count this way */
           
 	   /*calulate alfa from manning conductivity, wetperimeter, and streamslope*/
            if(stream_network[i].stream_slope <=0 ) stream_network[i].stream_slope=0.01;
-	   alfa = pow(stream_network[i].manning*pow(stream_network[i].bottom_width,(2.0/3.0))*pow((1/stream_network[i].stream_slope),-0.5),0.6);
+	   alfa = pow(stream_network[i].manning*pow(stream_network[i].bottom_width,(2.0/3.0))*pow((1/stream_network[i].stream_slope),0.5),0.6);
+	   /* Manning: A = (n P^(2/3) Q / S^(1/2))^0.6, so the slope factor is (1/S)^(+0.5); the exponent on
+	      1/slope was -0.5 (= slope^+0.5) since 2012, making channel areas ~slope^0.6 too small */
 	   tangent = (stream_network[i].top_width-stream_network[i].bottom_width)/(2*stream_network[i].max_height);
 	   if(tangent <= 0.0) tangent=0.0001;
 	   alfa = alfa*pow((1+2*sqrt(1+tangent*tangent)*stream_network[i].water_depth/stream_network[i].bottom_width),0.4);
