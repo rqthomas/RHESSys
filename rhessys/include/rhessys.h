@@ -3002,6 +3002,7 @@ struct epconst_struct
         double gs_ravg_days;       /* (days)  length of averaging window for gs controls  */
 	double gsi_thresh;	/* (0 to 1) gsi threshold for initiating phenological change */
 	double cpool_mort_fract;  /* (0 to 1) net carbohydrate store proportion of total biomass below which mortality occurs */
+	double starv_mort_scale;  /* (DIM) graded carbon-starvation mortality: share killed = min(1, shortfall / (starv_mort_scale x live biomass C)), shortfall = cpool_mort_fract x biomass - cpool (0 = original: 1 - cpool/(cpool_mort_fract x biomass), 100 % when cpool < 0, once a year); > 0: applied daily as that annual share / 365 */
 	double reserve_max_frac;  /* (DIM) carbon reserve: N-limited surplus photosynthate is kept in cpool up to this fraction of plant biomass C incl. wood (0 = off: surplus not fixed, original behaviour) */
         int gs_npp_on;          /* (1 or 2) determines whether dynamic drought senescence is turned on */
         double gs_npp_slp;          /* slope of nppcum/litfall start curve */
