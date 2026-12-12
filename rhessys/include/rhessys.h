@@ -1269,6 +1269,7 @@ struct	soil_default
 	double  NO3_adsorption_rate;				/* kg /kg soil */
 	double  NH4_adsorption_rate;				/* kg /kg soil */
 	double  denitrif_proportion;				/* (DIM) 0-1 */
+	double	gw_DOM_recharge_frac;				/* (DIM) 0-1: groundwater recharge carries this fraction of the soil-water DOM concentration (0 = only surface DOM, the original behaviour) */
 	double	gw_recharge_through_soil;			/* 1 = groundwater recharge passes through the soil: the surface solutes in the draining water go to the soil pools, and recharge carries gw_NO3_recharge_frac of the soil-water NO3 concentration (0 = surface solutes straight to groundwater, the original behaviour) */
 	double	gw_NO3_recharge_frac;				/* (DIM) 0-1: with gw_recharge_through_soil, recharge carries this fraction of the soil-water NO3 concentration */
 	double	DON_production_rate;					/* (DIM) 0-1 */
