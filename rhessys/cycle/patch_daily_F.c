@@ -77,6 +77,7 @@
 #include <stdlib.h>
 #include <math.h>
 #include "rhessys.h"
+#include "rhessys_veg.h"
 
 void		patch_daily_F(
 						  struct	world_object	*world,
@@ -465,6 +466,14 @@ void		patch_daily_F(
 	if (command_line[0].surface_energy_flag == 0)
 		patch[0].Tsoil = zone[0].metv.tsoil;
 
+	/*--------------------------------------------------------------*/
+	/*	FATES vegetation backend (-demog): hand today's boundary	*/
+	/*	conditions (soil adaptor + daylight-mean forcing) to the	*/
+	/*	backend.							*/
+	/*--------------------------------------------------------------*/
+	if (command_line[0].demog_flag)
+		veg_host_daily(world, basin, zone, patch, command_line, current_date);
+
 
 	patch[0].Kdown_direct = zone[0].Kdown_direct;
 	patch[0].Kdown_diffuse = zone[0].Kdown_diffuse;
@@ -694,6 +703,8 @@ void		patch_daily_F(
 					/*--------------------------------------------------------------*/
 					for ( stratum=0 ; stratum<patch[0].layers[layer].count; stratum++ ){
 					strata = patch[0].canopy_strata[(patch[0].layers[layer].strata[stratum])];
+					if (command_line[0].demog_flag == 3)	/* FATES plants: TEC biomass removal is not applied */
+						continue;
 					printf("\n Removing %f of biomass for stratum %d\n", biomass_removal_percent, strata[0].ID);
 					update_mortality(strata[0].defaults[0][0].epc,
 						&(strata[0].cs),
@@ -1501,6 +1512,12 @@ void		patch_daily_F(
 
 	} // end if hourly rain flag
 	/*--------------------------------------------------------------*/
+	/*	FATES backend (-demog): FATES transpiration; in mode 2 it	*/
+	/*	replaces the strata transpiration demand summed below.	*/
+	/*--------------------------------------------------------------*/
+	if (command_line[0].demog_flag)
+		veg_host_transpiration(zone, patch, command_line);
+	/*--------------------------------------------------------------*/
 	/*	Calculate patch level transpiration			*/
 	/*--------------------------------------------------------------*/
 	patch[0].transpiration_sat_zone = 0.0;
@@ -1866,12 +1883,18 @@ void		patch_daily_F(
 	/* 	Resolve plant uptake and soil microbial N demands	*/
 	/*--------------------------------------------------------------*/
 	if (command_line[0].grow_flag > 0)  {
+		/* FATES mode 3: plant N demand = FATES N claim */
+		if (command_line[0].demog_flag)
+			veg_host_ndemand(patch, command_line);
                 resolve_sminn_competition(&(patch[0].soil_ns),patch[0].surface_NO3,
                         patch[0].surface_NH4,
                         patch[0].rootzone.depth,
                         patch[0].soil_defaults[0][0].active_zone_z,
                         patch[0].soil_defaults[0][0].N_decay_rate,
                         &(patch[0].ndf));
+		/* FATES mode 3: the granted plant uptake goes to FATES */
+		if (command_line[0].demog_flag)
+			veg_host_nuptake(patch, command_line);
 	}
 	/*--------------------------------------------------------------*/
 	/*	Reduce the stratum actual transpiration and compute 	*/
@@ -1958,7 +1981,8 @@ void		patch_daily_F(
         }
 			  if ( (strata[0].defaults[0][0].epc.veg_type != NON_VEG) ){
 
-			   	if (transpiration_reduction_percent < 1.0) {
+			   	/* FATES mode 3: legacy plant C is an inert shadow (FATES grows the plants) */
+			   	if ((transpiration_reduction_percent < 1.0) && (command_line[0].demog_flag != 3)) {
 
 
 
@@ -1981,6 +2005,7 @@ void		patch_daily_F(
 				}
 
 				vegtype=1;
+				if (command_line[0].demog_flag != 3)	/* FATES mode 3: FATES grows the plants */
 				canopy_stratum_growth(
 					world,
 					basin,
@@ -2474,6 +2499,10 @@ void		patch_daily_F(
 		- (patch[0].preday_sat_deficit - patch[0].sat_deficit)
 		- patch[0].delta_snowpack - patch[0].delta_rain_stored
 		- patch[0].delta_snow_stored - patch[0].detention_store;
+
+	/* FATES backend (-demog): legacy vs FATES comparison, diagnostics */
+	if (command_line[0].demog_flag)
+		veg_host_daily_end(zone, patch, command_line, current_date);
 
 	/*
 	if ((patch[0].water_balance > 0.00000001)||

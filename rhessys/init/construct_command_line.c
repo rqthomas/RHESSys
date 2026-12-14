@@ -81,6 +81,32 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].stream_routing_flag = 0;
 	command_line[0].stream_temp_flag = 0;
 	command_line[0].stream_temp = NULL;
+	command_line[0].demog_flag = 0;
+	command_line[0].fates_paramfile[0] = '\0';
+	command_line[0].fates_invfile[0] = '\0';
+	command_line[0].demog_restart = 0;
+	command_line[0].fates_mgmtfile[0] = '\0';
+	command_line[0].demog_wetcanopy = 0;
+	command_line[0].demog_rootcap = 0;
+	command_line[0].demog_nprod = 0;
+	command_line[0].demog_nlegacy = 0;
+	command_line[0].demog_rootdyn = 0;
+	command_line[0].demog_trs = 0;
+	command_line[0].demog_dayl = 0;
+	command_line[0].demog_disperse = 0;
+	command_line[0].demog_disperse_cell = 0.0;
+	command_line[0].demog_l2fr_max = -1.0;
+	command_line[0].demog_min_n = -1.0;
+	command_line[0].demog_mdist_frac = -1.0;
+	command_line[0].demog_browse_rate = 0.0;
+	command_line[0].demog_browse_height = 0.0;
+	command_line[0].demog_browse_mask = 0;
+	command_line[0].demog_supp_gcrit = 0.0;
+	command_line[0].demog_supp_dbhmax = 0.0;
+	command_line[0].demog_supp_npft = 0;
+	command_line[0].demog_supp_minlayer = 1;
+	command_line[0].demog_mdist_n = 0;
+	command_line[0].demog_litter_direct = 0;
 	command_line[0].stream_bgc_flag = 0;
 	command_line[0].stream_bgc = NULL;
 	command_line[0].reservoir_operation_flag = 0;
@@ -749,6 +775,216 @@ printf("%s ",command_line[0].WUI_filename);
 				i++;
 			} /*end if*/
 
+			/*-------------------------------------------------*/
+			/* FATES vegetation backend: -demog <fates_paramfile> [mode] */
+			/*   mode 1 (default) = read-only, 2 = FATES		*/
+			/*   transpiration + canopy structure drive RHESSys	*/
+			/*   water, 3 = also FATES N uptake + litter (CNP),	*/
+			/*   legacy plant C/N off					*/
+			/*-------------------------------------------------*/
+			else if ( strcmp(main_argv[i],"-demog") == 0 ){
+				command_line[0].demog_flag = 1;
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: FATES parameter file not specified after -demog\n");
+					exit(EXIT_FAILURE);
+				} /*end if*/
+				strncpy(command_line[0].fates_paramfile, main_argv[i], FILEPATH_LEN);
+				i++;
+				if ((i < main_argc) && (valid_option(main_argv[i]) == 0)) {
+					command_line[0].demog_flag = (int)atoi(main_argv[i]);
+					if ((command_line[0].demog_flag < 1) || (command_line[0].demog_flag > 3)) {
+						fprintf(stderr,"FATAL ERROR: -demog mode must be 1 (read-only), 2 (water/structure) or 3 (+ N, litter)\n");
+						exit(EXIT_FAILURE);
+					}
+					i++;
+				}
+			}
+			/*-------------------------------------------------*/
+			/* FATES restart: -demog_restart (reads <world file>.fates and	*/
+			/* <world file>.fates_host, written with the .state file)	*/
+			/*-------------------------------------------------*/
+			else if ( strcmp(main_argv[i],"-demog_restart") == 0 ){
+				command_line[0].demog_restart = 1;
+				i++;
+			}
+			/*-------------------------------------------------*/
+			/* FATES initial stand from an inventory: -demog_inv <ctrl file> */
+			/*-------------------------------------------------*/
+			else if ( strcmp(main_argv[i],"-demog_inv") == 0 ){
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: inventory control file not specified after -demog_inv\n");
+					exit(EXIT_FAILURE);
+				} /*end if*/
+				strncpy(command_line[0].fates_invfile, main_argv[i], FILEPATH_LEN);
+				i++;
+			}
+			/*-------------------------------------------------*/
+			/* FATES forest management: -demog_mgmt <driver file> (mode 3) */
+			/*-------------------------------------------------*/
+			else if ( strcmp(main_argv[i],"-demog_litter_direct") == 0 ){
+				/* FATES fine litter to RHESSys litter pools on the day it falls (legacy rules) */
+				command_line[0].demog_litter_direct = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_browse") == 0 ){
+				/* browse mortality of small saplings (FATES host patch): <rate 1/yr> <height m> <PFT list> */
+				char *tok;
+				if ((i + 3 >= main_argc) || (valid_option(main_argv[i+3])==1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_browse needs <rate 1/yr> <height m> <pft list>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_browse_rate = strtod(main_argv[i+1], NULL);
+				command_line[0].demog_browse_height = strtod(main_argv[i+2], NULL);
+				command_line[0].demog_browse_mask = 0;
+				for (tok = strtok(main_argv[i+3], ","); tok != NULL; tok = strtok(NULL, ",")) {
+					int k = atoi(tok);
+					if ((k < 1) || (k > 30)) {
+						fprintf(stderr,"FATAL ERROR: -demog_browse PFT %s out of range 1-30\n", tok);
+						exit(EXIT_FAILURE);
+					}
+					command_line[0].demog_browse_mask |= (1 << (k - 1));
+				}
+				i += 4;
+			}
+			else if ( strcmp(main_argv[i],"-demog_suppress") == 0 ){
+				/* growth-dependent (suppression) mortality (FATES host patch):
+				   <critical dbh growth cm/yr> <max dbh cm> <rate 1/yr at zero growth,
+				   comma list by PFT (0 = off)> [min canopy layer, 1 = all (default), 2 = understory only] */
+				char *tok;
+				if ((i + 3 >= main_argc) || (valid_option(main_argv[i+3])==1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_suppress needs <gcrit cm/yr> <max dbh cm> <rate list by PFT>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_supp_gcrit = strtod(main_argv[i+1], NULL);
+				command_line[0].demog_supp_dbhmax = strtod(main_argv[i+2], NULL);
+				command_line[0].demog_supp_npft = 0;
+				for (tok = strtok(main_argv[i+3], ","); tok != NULL; tok = strtok(NULL, ",")) {
+					if (command_line[0].demog_supp_npft >= 30) {
+						fprintf(stderr,"FATAL ERROR: -demog_suppress: more than 30 rates\n");
+						exit(EXIT_FAILURE);
+					}
+					command_line[0].demog_supp_rate[command_line[0].demog_supp_npft++] = strtod(tok, NULL);
+				}
+				i += 4;
+				if ((i < main_argc) && (valid_option(main_argv[i]) != 1)) {
+					command_line[0].demog_supp_minlayer = (int)strtol(main_argv[i], NULL, 10);
+					i += 1;
+				}
+			}
+			else if ( strcmp(main_argv[i],"-demog_mort_disturb") == 0 ){
+				/* per-patch fates_mort_disturb_frac (FATES host patch): <frac 0-1> <patch ID list>,
+				   e.g. 0 88,91,95,96 = canopy deaths in those patches thin the cohort in place
+				   instead of opening a new disturbed (gap) patch */
+				char *tok;
+				if ((i + 2 >= main_argc) || (valid_option(main_argv[i+2])==1)) {
+					fprintf(stderr,"FATAL ERROR: -demog_mort_disturb needs <frac> <patch ID list>\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_mdist_frac = strtod(main_argv[i+1], NULL);
+				if ((command_line[0].demog_mdist_frac < 0.0) || (command_line[0].demog_mdist_frac > 1.0)) {
+					fprintf(stderr,"FATAL ERROR: -demog_mort_disturb frac must be in 0-1\n");
+					exit(EXIT_FAILURE);
+				}
+				/* repeatable: each use appends its patches with its own fraction (2026-11-03) */
+				for (tok = strtok(main_argv[i+2], ","); tok != NULL; tok = strtok(NULL, ",")) {
+					if (command_line[0].demog_mdist_n >= 256) {
+						fprintf(stderr,"FATAL ERROR: -demog_mort_disturb: at most 256 patches\n");
+						exit(EXIT_FAILURE);
+					}
+					command_line[0].demog_mdist_pfrac[command_line[0].demog_mdist_n] = command_line[0].demog_mdist_frac;
+					command_line[0].demog_mdist_pid[command_line[0].demog_mdist_n++] = atoi(tok);
+				}
+				i += 3;
+			}
+			else if ( strcmp(main_argv[i],"-demog_min_n") == 0 ){
+				/* terminate FATES cohorts thinner than this (stems/ha; host patch) */
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: value not specified after -demog_min_n\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_min_n = strtod(main_argv[i], NULL);
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_l2fr_max") == 0 ){
+				/* cap on FATES's dynamic leaf-to-fineroot ratio (host patch) */
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: value not specified after -demog_l2fr_max\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_l2fr_max = strtod(main_argv[i], NULL);
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_disperse") == 0 ){
+				/* FATES seed dispersal between neighbouring sites (patch centroids from the flow
+				   table); argument: metres per flow-table coordinate unit (the DEM cell size) */
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: cell size (m) not specified after -demog_disperse\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].demog_disperse = 1;
+				command_line[0].demog_disperse_cell = strtod(main_argv[i], NULL);
+				if (command_line[0].demog_disperse_cell <= 0.0) {
+					fprintf(stderr,"FATAL ERROR: -demog_disperse cell size must be > 0\n");
+					exit(EXIT_FAILURE);
+				}
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_dayl") == 0 ){
+				/* FATES day-length scaling of photosynthetic capacity (CLM: (dayl / dayl_max)^2) */
+				command_line[0].demog_dayl = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_trs") == 0 ){
+				/* FATES Tree Recruitment Scheme (TRS) with seedling dynamics: light- and moisture-
+				   dependent germination, seedling mortality and seedling-to-sapling recruitment */
+				command_line[0].demog_trs = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_rootdyn") == 0 ){
+				/* 2026-12-10 (user): host root depth from FATES root C, legacy equation */
+				command_line[0].demog_rootdyn = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_nlegacy") == 0 ){
+				/* legacy-RHESSys-like FATES plant N claim (2026-12-10): potential growth N need + N store refill,
+				   no fine-root capacity; proportional split with immobilization (resolve_sminn_competition) */
+				command_line[0].demog_nlegacy = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_nprod") == 0 ){
+				/* FATES growth N need at the N:C of what is being built (latest daily allocation per organ,
+				   C store counted at N:C 0) instead of the standing-biomass N:C (2026-11-14) */
+				command_line[0].demog_nprod = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_rootcap") == 0 ){
+				/* FATES rooting limited to the RHESSys root zone (bc max_rooting_depth_index = the
+				   adaptor layers above patch rootzone.depth); cap that depth per vegetation type with
+				   the veg def epc.max_root_depth (2026-11-14, ridge root-cap test) */
+				command_line[0].demog_rootcap = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_wetcanopy") == 0 ){
+				/* FATES transpiration excludes the daylight spent drying the wet canopy
+				   (legacy canopy_stratum_daily_F rule), not only the rain time */
+				command_line[0].demog_wetcanopy = 1;
+				i++;
+			}
+			else if ( strcmp(main_argv[i],"-demog_mgmt") == 0 ){
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1)){
+					fprintf(stderr,"FATAL ERROR: management driver file not specified after -demog_mgmt\n");
+					exit(EXIT_FAILURE);
+				} /*end if*/
+				strncpy(command_line[0].fates_mgmtfile, main_argv[i], FILEPATH_LEN);
+				i++;
+			}
+
 			/*--------------------------------------------------------------*/
 			/*	-strbgc <file>: in-stream processing parameters		*/
 			/*--------------------------------------------------------------*/
@@ -1390,6 +1626,30 @@ printf("%s ",command_line[0].WUI_filename);
                                         "FATAL ERROR: in construct_command_line salience set without fire spread.\n");
 			exit(EXIT_FAILURE); }
 			*/
+
+	/* FATES demography requires the carbon/growth engine (design doc 6.1) */
+	if ((command_line[0].demog_flag > 0) && (command_line[0].grow_flag <= 0)) {
+		fprintf(stderr, "FATAL ERROR: -demog requires the growth engine (-g)\n");
+		exit(EXIT_FAILURE);
+	}
+
+	if ((command_line[0].fates_mgmtfile[0] != '\0') && (command_line[0].demog_flag != 3)) {
+		fprintf(stderr, "FATAL ERROR: -demog_mgmt needs -demog <params> 3\n");
+		exit(EXIT_FAILURE);
+	}
+	if (command_line[0].demog_litter_direct && (command_line[0].demog_flag != 3)) {
+		fprintf(stderr, "FATAL ERROR: -demog_litter_direct needs -demog <params> 3\n");
+		exit(EXIT_FAILURE);
+	}
+	if ((command_line[0].demog_restart == 1) && (command_line[0].demog_flag == 0)) {
+		fprintf(stderr, "FATAL ERROR: -demog_restart needs -demog\n");
+		exit(EXIT_FAILURE);
+	}
+	if ((command_line[0].fates_invfile[0] != '\0') && (command_line[0].demog_flag == 0)) {
+		fprintf(stderr, "FATAL ERROR: -demog_inv needs -demog\n");
+		exit(EXIT_FAILURE);
+	}
+
 
 	if ((command_line[0].stream_bgc_flag == 1) &&
 		((command_line[0].stream_routing_flag != 1) || (command_line[0].grow_flag <= 0))) {

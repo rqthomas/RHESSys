@@ -221,6 +221,7 @@
 
 #ifdef LIU_NETCDF_READER
 int is_approximately(const double value,const double target,const double tolerance);
+
 #endif
 int read_record( FILE *, char *);
 #ifdef LIU_NETCDF_READER
@@ -229,6 +230,7 @@ int get_netcdf_var_timeserias(char *, char *, char *, char *, float, float, floa
 int get_netcdf_xy(char *, char *, char *, float, float, float, float *, float *);
 int get_netcdf_var(char *, char *, char *, char *, float, float, float, float *);
 int get_indays(int,int,int,int,int);	//get days since XXXX-01-01
+
 #endif
 
 /*----------------------------------------------------------*/
@@ -810,6 +812,7 @@ typedef struct base_station_ncheader_object
         char    netcdf_rsds_varname[MAXSTR];    /* variable name for shortwave radiation in nc file */
         char    netcdf_was_filename[MAXSTR];   /* filename for wind speed nc file */
         char    netcdf_was_varname[MAXSTR];    /* variable name for wind speed in nc file */
+
 #endif
 } base_station_ncheader_object;
 /*----------------------------------------------------------*/
@@ -924,6 +927,7 @@ struct  daily_clim_object
         double  *relative_humidity_min;         /*      0 - 1                 */
         double  *surface_shortwave_rad;         /*      W m-2  daily average  */
         double  *specific_humidity;             /*      kg/kg  daily average  */
+
 #endif
         };
 
@@ -1996,6 +2000,7 @@ struct patch_object
 	//int				wuiID;
         double  x;                                                                      /* meters       */
         double  y;                                                                      /* meters       */
+        double  flow_x, flow_y;                                                         /* flow-table centroid (grid cells; -demog_disperse) */
         double  z;                                                                      /* meters       */
         double  area;                   /* sq meters    */
         double  acc_year_trans;         /* m water      */
@@ -2260,6 +2265,8 @@ struct patch_object
 
         double  burn;                           /* 0-1 % burned */
         double  pspread;                        /* pspread 0-1 */
+        double  wm_frac, wm_fb;                 /* -demog 3 + WMFire: this month's burned fraction of the patch
+                                                   family and sum(burn x cell share) (execute_firespread_event) */
         int 	nburn;				// tally of number of times this patch has burned
 	double  net_plant_psn;                  /* kgC/m2 net carbon flux into patch */
         double  preday_totalc;                  /* kgC/m2 total carbon */
@@ -2497,6 +2504,35 @@ struct  command_line_object
         int             routing_flag;
         int             surface_routing_flag;
         int             stream_routing_flag;
+        int             demog_flag;                       /* 0 = legacy big-leaf (default); FATES backend (-demog): 1 = read-only, 2 = FATES transpiration + structure drive RHESSys water, 3 = also FATES N uptake + litter, legacy plant C/N off */
+        char            fates_paramfile[FILEPATH_LEN];    /* FATES JSON parameter file (when demog_flag > 0) */
+        char            fates_invfile[FILEPATH_LEN];      /* FATES inventory control file (-demog_inv); empty = cold start */
+        int             demog_restart;                    /* 1 = start FATES from <world file>.fates (+ .fates_host) (-demog_restart) */
+        char            fates_mgmtfile[FILEPATH_LEN];     /* FATES forest-management driver file (-demog_mgmt); empty = none */
+        double          demog_browse_rate;                /* > 0: extra mortality (1/yr) of tree cohorts below demog_browse_height (-demog_browse) */
+        double          demog_browse_height;              /* m */
+        int             demog_browse_mask;                /* bit k-1 set: PFT k is browsed */
+        double          demog_supp_gcrit;                 /* > 0: growth-dependent mortality below this ~1-yr mean dbh growth (cm/yr) (-demog_suppress) */
+        double          demog_supp_dbhmax;                /* cm: applies to cohorts below this dbh */
+        int             demog_supp_npft;                  /* number of rates given */
+        double          demog_supp_rate[30];              /* 1/yr at zero growth, by PFT */
+        int             demog_supp_minlayer;              /* applies in this canopy layer or below (1 = all, 2 = understory) */
+        double          demog_mdist_frac;                 /* fates_mort_disturb_frac override for the listed patches (-demog_mort_disturb); < 0 = off */
+        int             demog_mdist_n;                    /* number of patch IDs in demog_mdist_pid */
+        int             demog_mdist_pid[256];             /* RHESSys patch IDs that get demog_mdist_frac */
+        double          demog_mdist_pfrac[256];           /* per listed patch: its fraction (-demog_mort_disturb may be repeated; each use appends) */
+        double          demog_min_n;                      /* > 0: FATES cohorts below this density (stems/ha) are terminated (-demog_min_n) */
+        double          demog_l2fr_max;                   /* > 0: cap on FATES's dynamic leaf-to-fineroot ratio (-demog_l2fr_max) */
+        int             demog_disperse;                   /* 1 = seed dispersal between neighbouring FATES sites (-demog_disperse <cell m>) */
+        double          demog_disperse_cell;              /* m per flow-table coordinate unit (DEM cell size) */
+        int             demog_dayl;                       /* 1 = FATES day-length factor on vcmax/jmax, (dayl/dayl_max)^2 as CLM (-demog_dayl) */
+        int             demog_trs;                        /* 1 = FATES Tree Recruitment Scheme with seedling dynamics (-demog_trs) */
+        int             demog_rootdyn;                    /* 1 = host root depth from FATES root C with the legacy Arora & Boer equation (-demog_rootdyn) */
+        int             demog_nlegacy;                    /* 1 = legacy-like FATES plant N claim: growth need + store refill, no root capacity (-demog_nlegacy) */
+        int             demog_nprod;                      /* 1 = FATES growth N need at the N:C of the latest daily allocation, C store at 0 (-demog_nprod) */
+        int             demog_rootcap;                    /* 1 = FATES roots only in the soil layers of the RHESSys root zone (-demog_rootcap; cap the root zone with epc.max_root_depth) */
+        int             demog_wetcanopy;                  /* 1 = FATES transpiration also excludes the wet-canopy drying time, as the legacy canopy does (-demog_wetcanopy) */
+        int             demog_litter_direct;              /* 1 = FATES fine litter into RHESSys litter pools on the day it falls, legacy filing rules (-demog_litter_direct) */
         int             stream_temp_flag;      /* -strtemp <file>: stream temperature */
         int             stream_bgc_flag;       /* -strbgc <file>: in-stream processing */
         int             spinmode_flag;         /* -spinmode <ndep_mult> <years>: accelerated spin-up period */
@@ -3394,6 +3430,7 @@ struct  canopy_strata_object
         double  ppfd_sunlit;                    /*  (umol/m2/s) PAR photon flux density */
         double  ppfd_shade;                     /*  (umol/m2/s) PAR photon flux density */
         double  potential_evaporation;                          /*  meters/day  */
+        double  wet_canopy_time;        /* s of dry daylight spent evaporating intercepted water (canopy_stratum_daily_F); used by -demog_wetcanopy */
         double  rain_stored;                                    /*  meters      */
         double  snow_stored;                                    /*  meters      */
         double  sublimation;                                    /*  meters      */
@@ -3495,5 +3532,5 @@ struct surface_energy_default {
         double iteration_threshold; /* degrees C */
         };
 
-#endif
 
+#endif

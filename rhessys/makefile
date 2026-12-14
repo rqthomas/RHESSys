@@ -116,8 +116,10 @@ ifneq ($(call bool_true,$(fates)),)
   FATES_LIB ?= $(FATES_DIR)/lib
   FFLAGS = -g -O2 -cpp -ffree-line-length-none -fopenmp -I$(FATES_INC)
   LDLIBS_FATES = -L$(FATES_LIB) -lfates -llapack -lblas -lgfortran -lgomp
+  VEG_FORTRAN_OBJ = $(OBJ)/rhessys_fates_mgmt.o $(OBJ)/rhessys_fates.o
 else
   LDLIBS_FATES =
+  VEG_FORTRAN_OBJ =
 endif
 
 # Runtime library search paths (rpath), baked directly into the binary at
@@ -513,7 +515,8 @@ $(OBJ)/lex.yy.o \
 $(OBJ)/index_struct_fields.o
 
 # Vegetation-backend selector (always) + FATES Fortran binding (fates=T)
-OBJECTS += $(OBJ)/rhessys_veg.o $(OBJ)/rhessys_soil_adaptor.o
+OBJECTS += $(OBJ)/rhessys_veg.o $(OBJ)/rhessys_veg_host.o $(OBJ)/rhessys_soil_adaptor.o \
+	$(VEG_FORTRAN_OBJ)
 
 all:	dir rhessys
 
@@ -591,8 +594,16 @@ endif
 # Vegetation backend: C selector (always) + FATES Fortran binding (fates=T)
 $(OBJ)/rhessys_veg.o: fates/rhessys_veg.c include/rhessys_veg.h
 	$(CC) -c $(CFLAGS) -I include fates/rhessys_veg.c -o $(OBJ)/rhessys_veg.o
+$(OBJ)/rhessys_veg_host.o: fates/rhessys_veg_host.c include/rhessys_veg.h include/rhessys_soil_adaptor.h
+	$(CC) -c $(CFLAGS) -I include fates/rhessys_veg_host.c -o $(OBJ)/rhessys_veg_host.o
 $(OBJ)/rhessys_soil_adaptor.o: fates/rhessys_soil_adaptor.c include/rhessys_soil_adaptor.h
 	$(CC) -c $(CFLAGS) -I include fates/rhessys_soil_adaptor.c -o $(OBJ)/rhessys_soil_adaptor.o
+ifneq ($(call bool_true,$(fates)),)
+$(OBJ)/rhessys_fates_mgmt.o: fates/rhessys_fates_mgmt.F90
+	$(FC) -c $(FFLAGS) -I include fates/rhessys_fates_mgmt.F90 -o $(OBJ)/rhessys_fates_mgmt.o
+$(OBJ)/rhessys_fates.o: fates/rhessys_fates.F90 include/rhessys_veg.h $(OBJ)/rhessys_fates_mgmt.o
+	$(FC) -c $(FFLAGS) -I include fates/rhessys_fates.F90 -o $(OBJ)/rhessys_fates.o
+endif
 
 # Standalone soil-adaptor test (no FATES, no world): make soil_adaptor_test
 soil_adaptor_test: Testing/soil_adaptor_test.c fates/rhessys_soil_adaptor.c include/rhessys_soil_adaptor.h

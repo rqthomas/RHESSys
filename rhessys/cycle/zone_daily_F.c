@@ -124,6 +124,7 @@
 #include <math.h>
 
 #include "rhessys.h"
+#include "rhessys_veg.h"
 #include "phys_constants.h"
 #include "functions.h"
 #define ZONE_RH_MIN 0.01	/* minimum zone relative humidity when vpd is input */
@@ -183,6 +184,12 @@ void		zone_daily_F(
 	/*--------------------------------------------------------------*/
 	/* Set daily Kdowns to calculated if not given as inputs.		*/
 	/* Transmissivity & cloud fractions carry over from zone_daily_I.	*/
+	/* FATES backend (-demog): world_daily_F runs this in two passes so every
+	   site's FATES step can run in one parallel batch -- pass 1 = the zone's
+	   daily weather (all zones), pass 2 = its patches. 0 = both (legacy). */
+	if (veg_zone_phase == 2)
+		goto veg_zone_patches;
+
 	if ((zone[0].Kdown_direct_flag == 0) ||
 		(zone[0].Kdown_diffuse_flag == 0)) {
 			zone[0].Kdown_direct_flat = zone[0].Kdown_direct_flat_calc;
@@ -756,6 +763,9 @@ void		zone_daily_F(
 	/*--------------------------------------------------------------*/
 	/*	Cycle through the patches for day end computations		    	*/
 	/*--------------------------------------------------------------*/
+	if (veg_zone_phase == 1)
+		return;
+veg_zone_patches:
 	for ( patch=0 ; patch<zone[0].num_patches; patch++ ){
 		patch_daily_F(
 			world,
