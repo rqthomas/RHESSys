@@ -1,0 +1,761 @@
+--- a/biogeochem/EDCanopyStructureMod.F90
++++ b/biogeochem/EDCanopyStructureMod.F90
+@@ -422,9 +422,23 @@
+     integer  :: ilyr_change     ! layer offset from current for the destination (+/- 1)
+     integer  :: ic,ic_n,ic_nn   ! Cohort indices
+     integer  :: n_layer         ! The number of cohorts in the layer
++    integer  :: n_co_patch      ! RHESSys host: cohorts in the patch (scratch-vector size check)
+ 
+ 
+     if (target_area<nearzero) return
++
++    ! RHESSys host: co_scr is allocated with max_cohort_per_patch, but a patch can hold
++    ! more cohorts than that between fusions (recruits, layer splits); grow it if needed
++    n_co_patch = 0
++    cohort => patch%tallest
++    do while (associated(cohort))
++       n_co_patch = n_co_patch + 1
++       cohort => cohort%shorter
++    end do
++    if (n_co_patch > size(patch%co_scr)) then
++       deallocate(patch%co_scr)
++       allocate(patch%co_scr(2*n_co_patch))
++    end if
+ 
+     ! Use the patch's scratch vector of cohorts
+     ! to help track which cohorts are in the target layer
+--- a/biogeochem/EDCohortDynamicsMod.F90
++++ b/biogeochem/EDCohortDynamicsMod.F90
+@@ -105,6 +105,12 @@
+   
+   logical, parameter :: debug  = .false. ! local debug flag
+   
++  ! RHESSys host patch (rhessys_host_min_npm2, 2026-10-27): extra termination density (plants per m2 of
++  ! patch). Cohorts thinned to a few hundredths of a stem per ha but above min_npm2 keep growing in the
++  ! open canopy layer to impossible sizes (dbh 200-1100 cm) and break the CNP growth integrator. Set by
++  ! the host (-demog_min_n, stems/ha); <= 0 = stock FATES. Terminated like min_npm2 (mass to litter).
++  real(r8), public :: host_min_npm2 = -1.0_r8
++
+   character(len=*), parameter, private :: sourcefile = &
+        __FILE__
+ 
+@@ -350,6 +356,7 @@
+ 
+          ! Not enough n or dbh
+          if  (currentCohort%n/currentPatch%area <= min_npm2 .or.	&  !
++              currentCohort%n/currentPatch%area <= host_min_npm2 .or. &   ! RHESSys host patch
+               currentCohort%n <= min_nppatch .or. &
+               (currentCohort%dbh < 0.00001_r8 .and. store_c < 0._r8) ) then
+             terminate = itrue
+@@ -1092,6 +1099,8 @@
+                                       ! biomass and dbh tendencies
+                                       currentCohort%ddbhdt     = (currentCohort%n*currentCohort%ddbhdt  + &
+                                            nextc%n*nextc%ddbhdt)/newn
++                                      currentCohort%ddbh_rm    = (currentCohort%n*currentCohort%ddbh_rm  + &
++                                           nextc%n*nextc%ddbh_rm)/newn
+ 
+                                       do i=1, nlevleaf
+                                          if (currentCohort%year_net_uptake(i) == 999._r8 .or. nextc%year_net_uptake(i) == 999._r8) then
+--- a/biogeochem/EDLoggingMortalityMod.F90
++++ b/biogeochem/EDLoggingMortalityMod.F90
+@@ -83,7 +83,69 @@
+    implicit none
+    private
+ 
++   ! RHESSys host patch (2026-10-12): a host-scheduled logging event for the
++   ! site being processed. Set by the host before ed_ecosystem_dynamics; when
++   ! true (and hlm_use_logging is on) IsItLoggingTime reports logging time
++   ! regardless of fates_landuse_logging_event_code. Both flags are
++   ! threadprivate because the host runs sites in parallel (OpenMP).
++   logical, public :: host_logging_trigger = .false.
++   !$omp threadprivate(host_logging_trigger)
+    logical, protected :: logging_time   ! If true, logging should be 
++   !$omp threadprivate(logging_time)
++
++   ! RHESSys host patch (rhessys_host_harvest_hook, 2026-10-12): host-specified
++   ! per-cohort logging rates (forest-management module). When the host sets
++   ! host_harvest_active for the site being processed, the two places that
++   ! compute a cohort's logging rates (disturbance_rates, Mortality_Derivative)
++   ! call host_harvest_override after LoggingMortality_frac, and the host's
++   ! value replaces logging_coll_under_frac (understory killed under removed
++   ! crowns). The open-canopy area transfer of a logging event is skipped
++   ! while it is active. Null pointer / inactive flag = stock FATES.
++   abstract interface
++      subroutine host_harvest_hook_if(site, cohort, lmort_direct, lmort_collateral, &
++                                      lmort_infra, l_degrad)
++         import :: ed_site_type, fates_cohort_type, r8
++         type(ed_site_type),      intent(inout), target :: site
++         type(fates_cohort_type), intent(inout), target :: cohort
++         real(r8),                intent(inout) :: lmort_direct, lmort_collateral
++         real(r8),                intent(inout) :: lmort_infra, l_degrad
++      end subroutine host_harvest_hook_if
++   end interface
++   procedure(host_harvest_hook_if), pointer, public :: host_harvest_override => null()
++   logical,  public :: host_harvest_active  = .false.
++   real(r8), public :: host_coll_under_frac = -1.0_r8   ! < 0: use logging_coll_under_frac
++   ! whole above-ground biomass harvest (VM agb_harvest): directly logged trees export
++   ! all above-ground wood (branches + trunk) as product instead of the trunk x export frac
++   logical,  public :: host_agb_harvest = .false.
++   !$omp threadprivate(host_harvest_active, host_coll_under_frac, host_agb_harvest)
++
++   ! RHESSys host patch (rhessys_host_leaf_export, 2026-10-19): share of a site's fresh leaf
++   ! litter (leaf turnover incl. the deciduous leaf drop, leaves of plants dying outside
++   ! disturbance) that the host takes out of FATES before it enters the leaf litter pool, e.g.
++   ! the leaves of a stream-side site that fall into the channel. Set by the host for the site
++   ! being processed before ed_ecosystem_dynamics; the amounts come back in host_leaf_export
++   ! (kg/m2 of site/day: 1 C, 2 N, 3 labile C, 4 labile N, summed over the day's calls) and are
++   ! booked as a flux out of the site together with fragmentation (mass_balance frag_out).
++   ! 0 = stock FATES.
++   real(r8), public :: host_leaf_export_frac = 0._r8
++   real(r8), public :: host_leaf_export(4) = 0._r8
++   !$omp threadprivate(host_leaf_export_frac, host_leaf_export)
++
++   ! RHESSys host patch (rhessys_host_litter_passthrough, 2026-10-19): when the host sets this
++   ! for the site being processed, CWDOut releases all fine litter (leaf fines and fine-root
++   ! fines in the active decomposition layers: the pool plus today's input) to the host the same
++   ! day instead of at fates_frag_maxdecomp, so the host's own litter model decomposes it from
++   ! litterfall on. Coarse woody debris: see host_cwd_passthrough.
++   ! .false. = stock FATES.
++   logical, public :: host_litter_passthrough = .false.
++   !$omp threadprivate(host_litter_passthrough)
++
++   ! RHESSys host patch (rhessys_host_cwd_passthrough, 2026-12-14; set with host_litter_passthrough by
++   ! -demog_litter_direct): when the host sets this for the site being processed, CWDOut also releases all coarse woody debris (above- and below-ground,
++   ! the pool plus today's input) to the host the same day, so the host's own CWD pool and
++   ! fragmentation take it from mortality / turnover on. .false. = stock FATES.
++   logical, public :: host_cwd_passthrough = .false.
++   !$omp threadprivate(host_cwd_passthrough)
+                                         ! performed during the current time-step
+ 
+    logical, parameter :: debug = .false.
+@@ -102,6 +164,8 @@
+          __FILE__
+    
+    public :: LoggingMortality_frac
++   public :: coll_under_frac_eff
++   public :: export_frac_eff, agb_export_on
+    public :: logging_litter_fluxes
+    public :: logging_time
+    public :: IsItLoggingTime
+@@ -112,6 +176,28 @@
+    public :: UpdateHarvestC
+ 
+ contains
++
++   ! RHESSys host patch: wood-product export fraction of directly logged trunks
++   real(r8) function export_frac_eff()
++      if (agb_export_on()) then
++         export_frac_eff = 1.0_r8
++      else
++         export_frac_eff = logging_export_frac
++      end if
++   end function export_frac_eff
++
++   logical function agb_export_on()
++      agb_export_on = host_harvest_active .and. host_agb_harvest
++   end function agb_export_on
++
++   ! RHESSys host patch: understory death fraction under removed crowns
++   real(r8) function coll_under_frac_eff()
++      if (host_harvest_active .and. host_coll_under_frac >= 0.0_r8) then
++         coll_under_frac_eff = host_coll_under_frac
++      else
++         coll_under_frac_eff = logging_coll_under_frac
++      end if
++   end function coll_under_frac_eff
+ 
+    subroutine IsItLoggingTime(is_master,currentSite)
+ 
+@@ -136,6 +222,12 @@
+ 
+       ! this is true for either hlm harvest or fates logging
+       if(hlm_use_logging.eq.ifalse) return
++
++      ! RHESSys host patch: host-scheduled event for this site
++      if(host_logging_trigger) then
++         logging_time = .true.
++         return
++      end if
+ 
+       ! all of these are valid for hlm harvest
+       ! so adjust annual harvest inputs accordingly in LoggingMortality_frac
+@@ -925,7 +1017,7 @@
+ 
+                if(prt_params%woody(pft) == itrue) then
+                   direct_dead   = 0.0_r8
+-                  indirect_dead = logging_coll_under_frac * &
++                  indirect_dead = coll_under_frac_eff() * &
+                        (1._r8-currentPatch%fract_ldist_not_harvested) * currentCohort%n * &
+                        (patch_site_areadis/currentPatch%area)   !kgC/site/day
+                else
+@@ -962,6 +1054,17 @@
+ 	
+ 	    !adjust how wood is partitioned between the cwd classes based on cohort dbh
+             call adjust_SF_CWD_frac(currentCohort%dbh,ncwd,SF_val_CWD_frac,SF_val_CWD_frac_adj) 
++            ! RHESSys host patch: whole-AGB harvest exports the branches of directly
++            ! logged trees (only the indirectly killed go to CWD)
++            if (agb_export_on()) then
++               do c = 1,ncwd-1
++                  site_mass%wood_product_harvest(pft) = site_mass%wood_product_harvest(pft) + &
++                       direct_dead * (struct_m + sapw_m) * &
++                       prt_params%allom_agb_frac(currentCohort%pft) * SF_val_CWD_frac_adj(c)
++               end do
++               ag_wood = indirect_dead * (struct_m + sapw_m ) * &
++                    prt_params%allom_agb_frac(currentCohort%pft)
++            end if
+             
+ 	    do c = 1,ncwd-1
+                
+@@ -1069,17 +1172,17 @@
+                   SF_val_CWD_frac_adj(ncwd)
+ 
+             trunk_product_site = trunk_product_site + &
+-                  ag_wood * logging_export_frac
++                  ag_wood * export_frac_eff()
+ 
+             ! This is for checking the total mass balance [kg/site/day]
+             site_mass%wood_product_harvest(pft) = site_mass%wood_product_harvest(pft) + &
+-                  ag_wood * logging_export_frac
++                  ag_wood * export_frac_eff()
+ 
+             new_litt%ag_cwd(ncwd) = new_litt%ag_cwd(ncwd) + ag_wood * &
+-                  (1._r8-logging_export_frac)*donate_m2
++                  (1._r8-export_frac_eff())*donate_m2
+             
+             cur_litt%ag_cwd(ncwd) = cur_litt%ag_cwd(ncwd) + ag_wood * &
+-                  (1._r8-logging_export_frac)*retain_m2
++                  (1._r8-export_frac_eff())*retain_m2
+ 
+             ! ---------------------------------------------------------------------------
+             ! Handle fluxes of leaf, root and storage carbon into litter pools. 
+--- a/biogeochem/EDMortalityFunctionsMod.F90
++++ b/biogeochem/EDMortalityFunctionsMod.F90
+@@ -29,6 +29,7 @@
+    use FatesInterfaceTypesMod     , only : hlm_use_planthydro
+    use FatesInterfaceTypesMod     , only : hlm_use_tree_damage
+    use EDLoggingMortalityMod , only : LoggingMortality_frac
++   use EDLoggingMortalityMod , only : host_harvest_active, host_harvest_override   ! RHESSys host patch
+    use EDParamsMod           , only : mortality_disturbance_fraction
+    use FatesConstantsMod     , only : n_landuse_cats
+    use PRTGenericMod,          only : carbon12_element
+@@ -45,6 +46,25 @@
+         __FILE__
+    
+    public :: mortality_rates
++
++   ! RHESSys host patch (rhessys_host_browse, 2026-10-30): browse mortality of small saplings. Tree cohorts
++   ! shorter than host_browse_height (m) whose PFT bit is set in host_browse_mask get host_browse_rate (1/yr)
++   ! added to their background mortality. host_browse_rate <= 0 = off (stock FATES).
++   real(r8), public :: host_browse_rate = 0.0_r8
++   real(r8), public :: host_browse_height = 0.0_r8
++   integer,  public :: host_browse_mask = 0
++   ! RHESSys host patch (rhessys_host_suppress, 2026-11-01): growth-dependent (suppression) mortality, as in gap
++   ! models (e.g. SORTIE; Kobe 1995; Wyckoff & Clark 2002 for southern Appalachian trees). A cohort whose ~1-yr mean
++   ! dbh growth (cohort%ddbh_rm, cm/yr) is below host_supp_gcrit and whose dbh is below host_supp_dbhmax (cm)
++   ! gets host_supp_rate(pft) x (1 - ddbh_rm/host_supp_gcrit) added to its background mortality.
++   ! host_supp_gcrit <= 0 = off. (A size limit: on open stands FATES puts saplings in canopy layer 1, and slow
++   ! growth of large canopy trees reflects N supply, not low vigour.) host_supp_minlayer (default 1 = all layers)
++   ! restricts it to cohorts in that canopy layer or below (2 = understory only).
++   integer,  parameter      :: host_supp_maxpft = 30
++   real(r8), public :: host_supp_rate(host_supp_maxpft) = 0.0_r8
++   real(r8), public :: host_supp_gcrit = 0.0_r8
++   real(r8), public :: host_supp_dbhmax = 0.0_r8
++   integer,  public :: host_supp_minlayer = 1      ! applies to cohorts in this canopy layer or below (1 = all)
+    public :: Mortality_Derivative
+    public :: ExemptTreefallDist
+    
+@@ -270,7 +290,22 @@
+        hmort  = 0._r8
+        frmort = 0._r8
+     endif
++
++    ! RHESSys host patch: browse mortality of small saplings
++    if (host_browse_rate > 0.0_r8) then
++       if (cohort_in%height < host_browse_height .and. btest(host_browse_mask, cohort_in%pft - 1)) &
++            bmort = bmort + host_browse_rate
++    end if
+ 
++    ! RHESSys host patch: growth-dependent (suppression) mortality
++    if (host_supp_gcrit > 0.0_r8 .and. cohort_in%pft <= host_supp_maxpft) then
++       if (host_supp_rate(cohort_in%pft) > 0.0_r8 .and. cohort_in%dbh < host_supp_dbhmax .and. &
++            cohort_in%canopy_layer >= host_supp_minlayer .and. &
++            cohort_in%ddbh_rm < host_supp_gcrit) &
++            bmort = bmort + host_supp_rate(cohort_in%pft) * &
++            (1.0_r8 - max(0.0_r8, cohort_in%ddbh_rm) / host_supp_gcrit)
++    end if
++
+     if (test_zero_mortality) then
+        cmort = 0.0_r8
+        hmort = 0.0_r8
+@@ -326,6 +361,7 @@
+     real(r8) :: asmort   ! age dependent senescence mortality rate (fraction per year)
+     real(r8) :: dgmort   ! damage mortality (fraction per year)
+     real(r8) :: dndt_logging      ! Mortality rate (per day) associated with the a logging event
++    real(r8) :: mdf               ! RHESSys host patch: this site's fates_mort_disturb_frac
+     integer  :: ipft              ! local copy of the pft index
+     
+    !----------------------------------------------------------------------
+@@ -349,6 +385,10 @@
+                                land_use_label, &
+                                age_since_anthro_disturbance, &
+                                current_fates_landuse_state_vector, harvestable_forest_c, harvest_tag)
++    ! RHESSys host patch: host-specified per-cohort logging rates
++    if (host_harvest_active .and. associated(host_harvest_override)) &
++         call host_harvest_override(currentSite, currentCohort, currentCohort%lmort_direct, &
++         currentCohort%lmort_collateral, currentCohort%lmort_infra, currentCohort%l_degrad)
+ 
+     if (currentCohort%canopy_layer > 1)then 
+        ! Include understory logging mortality rates not associated with disturbance
+@@ -370,7 +410,9 @@
+ 
+        currentCohort%dndt= -(cmort+hmort+bmort+frmort+smort+asmort+dgmort) * currentCohort%n
+        if ( .not. ExemptTreefallDist(currentCohort)) then
+-          currentCohort%dndt = (1.0_r8-mortality_disturbance_fraction) * currentCohort%dndt
++          mdf = mortality_disturbance_fraction                                         ! RHESSys host patch
++          if (currentSite%host_mort_disturb_frac >= 0.0_r8) mdf = currentSite%host_mort_disturb_frac
++          currentCohort%dndt = (1.0_r8-mdf) * currentCohort%dndt
+        endif
+ 
+     endif
+--- a/biogeochem/EDPatchDynamicsMod.F90
++++ b/biogeochem/EDPatchDynamicsMod.F90
+@@ -70,6 +70,8 @@
+   use EDLoggingMortalityMod, only : get_harvest_rate_carbon
+   use EDLoggingMortalityMod, only : get_harvestable_carbon
+   use EDLoggingMortalityMod, only : get_harvest_debt
++  use EDLoggingMortalityMod, only : host_harvest_active, host_harvest_override   ! RHESSys host patch
++  use EDLoggingMortalityMod, only : coll_under_frac_eff                          ! RHESSys host patch
+   use FatesLandUseChangeMod, only : GetInitLanduseHarvestRate
+   use EDParamsMod          , only : mortality_disturbance_fraction
+   use FatesAllometryMod    , only : carea_allom
+@@ -183,6 +185,7 @@
+     type(bc_in_type) , intent(in) :: bc_in
+     !
+     ! !LOCAL VARIABLES:
++    real(r8) :: mdf   ! RHESSys host patch: this site's fates_mort_disturb_frac
+     type (fates_patch_type) , pointer :: currentPatch
+     type (fates_cohort_type), pointer :: currentCohort
+ 
+@@ -279,6 +282,10 @@
+           currentCohort%lmort_collateral = lmort_collateral
+           currentCohort%lmort_infra      = lmort_infra
+           currentCohort%l_degrad         = l_degrad
++          ! RHESSys host patch: host-specified per-cohort logging rates
++          if (host_harvest_active .and. associated(host_harvest_override)) &
++               call host_harvest_override(site_in, currentCohort, currentCohort%lmort_direct, &
++               currentCohort%lmort_collateral, currentCohort%lmort_infra, currentCohort%l_degrad)
+ 
+           currentCohort => currentCohort%taller
+        end do
+@@ -361,8 +368,10 @@
+ 
+              ! Treefall Disturbance Rate.  Only count this for trees, not grasses
+              if ( .not. ExemptTreefallDist(currentCohort) ) then
++                mdf = mortality_disturbance_fraction                                   ! RHESSys host patch
++                if (site_in%host_mort_disturb_frac >= 0.0_r8) mdf = site_in%host_mort_disturb_frac
+                 currentPatch%disturbance_rates(dtype_ifall) = currentPatch%disturbance_rates(dtype_ifall) + &
+-                     mortality_disturbance_fraction * &
++                     mdf * &
+                      min(1.0_r8,currentCohort%dmort)*hlm_freq_day*currentCohort%c_area/currentPatch%area
+              end if
+ 
+@@ -389,7 +398,8 @@
+ 
+        ! for non-closed-canopy areas subject to logging, add an additional increment of area disturbed
+        ! equivalent to the fraction logged to account for transfer of interstitial ground area to new secondary lands
+-       if ( (logging_time .or. site_in%transition_landuse_from_off_to_on .or. site_secondaryland_first_exceeding_min) .and. &
++       if ( ((logging_time .and. .not. host_harvest_active) .or. &   ! RHESSys host patch
++            site_in%transition_landuse_from_off_to_on .or. site_secondaryland_first_exceeding_min) .and. &
+             (currentPatch%area - currentPatch%total_canopy_area) .gt. fates_tiny ) then
+           ! The canopy is NOT closed. 
+ 
+@@ -502,7 +512,7 @@
+     !
+     ! !USES:
+ 
+-    use EDParamsMod          , only : ED_val_understorey_death, logging_coll_under_frac
++    use EDParamsMod          , only : ED_val_understorey_death
+     use EDCohortDynamicsMod  , only : terminate_cohorts
+     use FatesConstantsMod    , only : rsnbl_math_prec
+     use FatesLandUseChangeMod, only : GetLanduseChangeRules
+@@ -512,6 +522,7 @@
+     type (bc_in_type), intent(in)      :: bc_in
+     !
+     ! !LOCAL VARIABLES:
++    real(r8) :: mdf   ! RHESSys host patch: this site's fates_mort_disturb_frac
+     type (fates_patch_type) , pointer :: newPatch
+     type (fates_patch_type) , pointer :: currentPatch
+     type (fates_cohort_type), pointer :: currentCohort
+@@ -854,7 +865,9 @@
+                                      ! because this is the part of the original patch where no trees have actually fallen
+                                      ! The diagnostic cmort,bmort,hmort, and frmort  rates have already been saved
+ 
+-                                     currentCohort%n = currentCohort%n * (1.0_r8 - mortality_disturbance_fraction * &
++                                     mdf = mortality_disturbance_fraction                   ! RHESSys host patch
++                                     if (currentSite%host_mort_disturb_frac >= 0.0_r8) mdf = currentSite%host_mort_disturb_frac
++                                     currentCohort%n = currentCohort%n * (1.0_r8 - mdf * &
+                                           min(1.0_r8,currentCohort%dmort * hlm_freq_day))
+ 
+                                      nc%n = 0.0_r8      ! kill all of the trees who caused the disturbance.
+@@ -1234,18 +1247,18 @@
+                                         currentSite%imort_rate(currentCohort%size_class, currentCohort%pft) = &
+                                              currentSite%imort_rate(currentCohort%size_class, currentCohort%pft) + &
+                                              nc%n * currentPatch%fract_ldist_not_harvested * &
+-                                             logging_coll_under_frac / hlm_freq_day
++                                             coll_under_frac_eff() / hlm_freq_day
+ 
+                                         currentSite%imort_carbonflux(currentCohort%pft) = &
+                                              currentSite%imort_carbonflux(currentCohort%pft) + &
+                                              (nc%n * currentPatch%fract_ldist_not_harvested * &
+-                                             logging_coll_under_frac/ hlm_freq_day ) * &
++                                             coll_under_frac_eff()/ hlm_freq_day ) * &
+                                              total_c * g_per_kg * days_per_sec * years_per_day * ha_per_m2
+ 
+                                         currentSite%imort_abg_flux(currentCohort%size_class, currentCohort%pft) = &
+                                              currentSite%imort_abg_flux(currentCohort%size_class, currentCohort%pft) + &
+                                              (nc%n * currentPatch%fract_ldist_not_harvested * &
+-                                             logging_coll_under_frac/ hlm_freq_day ) * &
++                                             coll_under_frac_eff()/ hlm_freq_day ) * &
+                                              ( ( sapw_c + struct_c + store_c) * prt_params%allom_agb_frac(currentCohort%pft) + &
+                                              leaf_c ) * days_per_sec * years_per_day * ha_per_m2
+ 
+@@ -1256,7 +1269,7 @@
+                                         ! LOGGING SURVIVORSHIP OF UNDERSTORY PLANTS IS SET AS A NEW PARAMETER
+                                         ! in the fatesparameter files
+                                         nc%n = nc%n * (1.0_r8 - &
+-                                             (1.0_r8-currentPatch%fract_ldist_not_harvested) * logging_coll_under_frac)
++                                             (1.0_r8-currentPatch%fract_ldist_not_harvested) * coll_under_frac_eff())
+ 
+                                         ! Step 3: Reduce the number count of cohorts in the
+                                         !         original/donor/non-disturbed patch to reflect the area change
+@@ -2432,6 +2445,7 @@
+     type(bc_in_type)    , intent(in)            :: bc_in
+     !
+     ! !LOCAL VARIABLES:
++    real(r8) :: mdf   ! RHESSys host patch: this site's fates_mort_disturb_frac
+     type(fates_cohort_type), pointer      :: currentCohort
+     type(litter_type), pointer         :: new_litt
+     type(litter_type), pointer         :: curr_litt
+@@ -2515,8 +2529,10 @@
+              ! Upper canopy trees. The total dead is based on their disturbance
+              ! generating mortality rate.
+              
++             mdf = mortality_disturbance_fraction                                     ! RHESSys host patch
++             if (currentSite%host_mort_disturb_frac >= 0.0_r8) mdf = currentSite%host_mort_disturb_frac
+              num_dead = currentCohort%n * min(1.0_r8,currentCohort%dmort * &
+-                   hlm_freq_day * mortality_disturbance_fraction)
++                   hlm_freq_day * mdf)
+              
+           elseif(prt_params%woody(pft) == itrue) then
+              
+--- a/biogeochem/EDPhysiologyMod.F90
++++ b/biogeochem/EDPhysiologyMod.F90
+@@ -98,6 +98,11 @@
+   use EDParamsMod           , only : q10_mr
+   use EDParamsMod           , only : q10_froz
+   use EDParamsMod           , only : logging_export_frac
++  use EDLoggingMortalityMod , only : export_frac_eff, agb_export_on   ! RHESSys host patch
++  use EDLoggingMortalityMod , only : host_leaf_export_frac, host_leaf_export   ! RHESSys host patch
++  use EDLoggingMortalityMod , only : host_litter_passthrough   ! RHESSys host patch
++  use EDLoggingMortalityMod , only : host_cwd_passthrough      ! RHESSys host patch
++  use PRTGenericMod         , only : carbon12_element, nitrogen_element
+   use EDParamsMod           , only : sdlng_mort_par_timescale
+   use FatesPlantHydraulicsMod  , only : AccumulateMortalityWaterStorage
+   use FatesConstantsMod     , only : itrue,ifalse
+@@ -455,6 +460,7 @@
+     ! !LOCAL VARIABLES:
+ 
+     integer :: el                          ! Litter element loop index
++    real(r8) :: ex_tot, ex_lab             ! RHESSys host patch: leaf litter exported (kg/m2/day)
+     integer :: nlev_eff_decomp             ! Number of active layers over which
+     ! fragmentation fluxes are transfered
+     !------------------------------------------------------------------------------------
+@@ -480,6 +486,22 @@
+          ! This litter flux is from non-disturbance inducing mortality, as well
+          ! as litter fluxes from live trees
+          call CWDInput(currentSite, currentPatch, litt,bc_in)
++
++         ! RHESSys host patch: divert the host's share of today's fresh leaf litter
++         ! (kg/m2 of patch/day) out of FATES; it leaves the site like fragmentation
++         if (host_leaf_export_frac > 0._r8) then
++            ex_tot = host_leaf_export_frac * sum(litt%leaf_fines_in(:))
++            ex_lab = host_leaf_export_frac * litt%leaf_fines_in(ilabile)
++            litt%leaf_fines_in(:) = litt%leaf_fines_in(:) * (1._r8 - host_leaf_export_frac)
++            site_mass%frag_out = site_mass%frag_out + currentPatch%area * ex_tot
++            if (element_list(el) == carbon12_element) then
++               host_leaf_export(1) = host_leaf_export(1) + ex_tot * currentPatch%area * area_inv
++               host_leaf_export(3) = host_leaf_export(3) + ex_lab * currentPatch%area * area_inv
++            else if (element_list(el) == nitrogen_element) then
++               host_leaf_export(2) = host_leaf_export(2) + ex_tot * currentPatch%area * area_inv
++               host_leaf_export(4) = host_leaf_export(4) + ex_lab * currentPatch%area * area_inv
++            end if
++         end if
+ 
+          ! Only calculate fragmentation flux over layers that are active
+          ! (RGK-Mar2019) SHOULD WE MAX THIS AT 1? DONT HAVE TO
+@@ -1031,7 +1053,12 @@
+     !
+     ! accumulate the GDD using daily mean temperatures
+     ! Don't accumulate GDD during the growing season (that wouldn't make sense)
+-    if (temp_in_C .gt. 0._r8 .and. currentSite%cstatus == phen_cstat_iscold) then
++    ! RHESSys host patch: also accumulate in the never-cold state. The 400-day lifespan
++    ! rule below sets phen_cstat_nevercold when a cold leaf-off comes more than 400 days
++    ! after the previous one (a late autumn); leaf-on accepts that state, but without GDD
++    ! accumulation the site never reached the threshold and stayed leafless for good.
++    if (temp_in_C .gt. 0._r8 .and. &
++        any(currentSite%cstatus == [phen_cstat_iscold,phen_cstat_nevercold])) then
+        currentSite%grow_deg_days = currentSite%grow_deg_days + temp_in_C
+     endif
+ 
+@@ -2139,7 +2166,10 @@
+        ! for each element loop since the site_seed_rain is resent and updated for each element loop iteration
+        do pft = 1,numpft
+           site_mass%seed_out = site_mass%seed_out + site_seed_rain(pft)*site_disp_frac(pft) ![kg/site/day]
+-          currentSite%seed_out(pft) = currentSite%seed_out(pft) + site_seed_rain(pft)*site_disp_frac(pft) ![kg/site/day]
++          ! RHESSys host patch: seed_out is in carbon units (seed_in is read as carbon and scaled by the
++          ! receiving patch's repro stoichiometry), so accumulate it for the carbon element only
++          if (element_id == carbon12_element) &
++             currentSite%seed_out(pft) = currentSite%seed_out(pft) + site_seed_rain(pft)*site_disp_frac(pft) ![kg/site/day]
+        end do
+ 
+     end do el_loop
+@@ -3031,16 +3061,16 @@
+                   prt_params%allom_agb_frac(pft)
+ 
+              site_mass%wood_product_harvest(pft) = site_mass%wood_product_harvest(pft) + &
+-                  trunk_wood * currentPatch%area * logging_export_frac
++                  trunk_wood * currentPatch%area * export_frac_eff()
+ 
+              ! Add AG wood to litter from the non-exported fraction of wood
+              ! from direct anthro sources
+ 
+              litt%ag_cwd_in(c) = litt%ag_cwd_in(c) +  &
+-                  trunk_wood * (1._r8-logging_export_frac)
++                  trunk_wood * (1._r8-export_frac_eff())
+ 
+              elflux_diags%cwd_ag_input(c)  = elflux_diags%cwd_ag_input(c) + &
+-                  trunk_wood * (1._r8-logging_export_frac) * currentPatch%area
++                  trunk_wood * (1._r8-export_frac_eff()) * currentPatch%area
+ 
+              ! Add AG wood to litter from indirect anthro sources
+ 
+@@ -3052,6 +3082,18 @@
+                   (struct_m + sapw_m) * SF_val_CWD_frac_adj(c) * (dead_n_natural+dead_n_ilogging) * &
+                   currentPatch%area * prt_params%allom_agb_frac(pft)
+ 
++          else if (agb_export_on()) then
++             ! RHESSys host patch: whole-AGB harvest exports the branches of directly
++             ! logged (understory) trees
++             site_mass%wood_product_harvest(pft) = site_mass%wood_product_harvest(pft) + &
++                  (struct_m + sapw_m) * SF_val_CWD_frac_adj(c) * dead_n_dlogging * &
++                  prt_params%allom_agb_frac(pft) * currentPatch%area
++             litt%ag_cwd_in(c) = litt%ag_cwd_in(c) + (struct_m + sapw_m) * &
++                  SF_val_CWD_frac_adj(c) * (dead_n - dead_n_dlogging) * &
++                  prt_params%allom_agb_frac(pft)
++             elflux_diags%cwd_ag_input(c)  = elflux_diags%cwd_ag_input(c) + &
++                  SF_val_CWD_frac_adj(c) * (dead_n - dead_n_dlogging) * (struct_m + sapw_m) * &
++                  currentPatch%area * prt_params%allom_agb_frac(pft)
+           else
+ 
+              litt%ag_cwd_in(c) = litt%ag_cwd_in(c) + (struct_m + sapw_m) * &
+@@ -3218,6 +3260,15 @@
+ 
+     do c = 1,ncwd
+ 
++       if (host_cwd_passthrough) then
++          ! RHESSys host patch: all CWD (pool + today's input) to the host today
++          litt%ag_cwd_frag(c) = litt%ag_cwd(c) + litt%ag_cwd_in(c)
++          do ilyr = 1,nlev_eff_decomp
++             litt%bg_cwd_frag(c,ilyr) = litt%bg_cwd(c,ilyr) + litt%bg_cwd_in(c,ilyr)
++          end do
++          cycle
++       end if
++
+        litt%ag_cwd_frag(c)   = litt%ag_cwd(c) * SF_val_max_decomp(c) * &
+              years_per_day * fragmentation_scaler(soil_layer_index)
+ 
+@@ -3234,6 +3285,16 @@
+ 
+     do dcmpy = 1,ndcmpy
+ 
++       if (host_litter_passthrough) then
++          ! RHESSys host patch: all fine litter (pool + today's input) to the host today
++          litt%leaf_fines_frag(dcmpy) = litt%leaf_fines(dcmpy) + litt%leaf_fines_in(dcmpy)
++          do ilyr = 1,nlev_eff_decomp
++             litt%root_fines_frag(dcmpy,ilyr) = litt%root_fines(dcmpy,ilyr) + &
++                  litt%root_fines_in(dcmpy,ilyr)
++          end do
++          cycle
++       end if
++
+        litt%leaf_fines_frag(dcmpy) = litt%leaf_fines(dcmpy) * &
+              years_per_day * SF_val_max_decomp(fuel_classes%dead_leaves()) * fragmentation_scaler(soil_layer_index)
+ 
+--- a/biogeochem/FatesAllometryMod.F90
++++ b/biogeochem/FatesAllometryMod.F90
+@@ -470,6 +470,8 @@
+          call d2blmax_salda(d,p1,p2,p3,rho,dbh_maxh,c2b,blmax,dblmaxdd)
+       case(2) !"2par_pwr")
+          call d2blmax_2pwr(d,p1,p2,c2b,blmax,dblmaxdd)
++      case(6) ! 2par_pwr with Jenkins et al. (2003) small-stem shape (RHESSys-FATES 2026-11-30)
++         call d2blmax_2pwr_jenkins(d,p1,p2,p3,prt_params%allom_agb2(ipft),c2b,blmax,dblmaxdd)
+       case(3) ! dh2blmax_2pwr
+          call dh2blmax_2pwr(d,p1,p2,dbh_maxh,c2b,blmax,dblmaxdd)
+       case(4) ! dh2blmax_3pwr
+@@ -533,7 +535,7 @@
+           call carea_2pwr(dbh_eff,site_spread,d2bl_p2,d2bl_ediff,d2ca_min,d2ca_max, &
+                crowndamage,c_area, do_inverse)
+           capped_allom = .true.
+-       case(2)   ! "2par_pwr")
++       case(2,6)   ! "2par_pwr" (6: same crown area; only leaf biomass gets the small-stem shape)
+           call carea_2pwr(dbh,site_spread,d2bl_p2,d2bl_ediff,d2ca_min,d2ca_max, & 
+                crowndamage, c_area, do_inverse)
+           capped_allom = .false.
+@@ -1577,7 +1579,52 @@
+     
+     return
+   end subroutine d2blmax_2pwr
++
++  subroutine d2blmax_2pwr_jenkins(d,p1,p2,bj,agb2,c2b,blmax,dblmaxdd)
++
++    ! ======================================================================
++    ! allom_lmode 6 (RHESSys-FATES, 2026-11-30): the 2par_pwr leaf allometry with the small-stem
++    ! shape of Jenkins et al. (2003, For. Sci. 49:12-35) foliage ratios. Jenkins' foliage share of
++    ! aboveground biomass is exp(b0 + bj/d) (hardwood bj = 5.8816, softwood 4.4766), so with the
++    ! 2par_pwr AGB (exponent agb2) the Jenkins leaf : 2par_pwr leaf ratio has the d shape
++    !    g(d) = exp(bj/d) * d**(agb2 - p2),
++    ! which is lowest at d* = bj / (agb2 - p2). Leaf biomass is the 2par_pwr value times
++    !    m(d) = g(d) / g(d*)  for 2.5 cm <= d < d*,   m(2.5 cm) below 2.5 cm (Jenkins' lower dbh limit),
++    !    m = 1 for d >= d*
++    ! so only stems below d* change (absolute Jenkins foliage is not imposed; the fitted 2par_pwr
++    ! leaf of larger trees is kept). m and dm/dd are continuous at d* (dm/dd = 0 there).
++    ! bj = fates_allom_d2bl3 (unused by 2par_pwr); bj <= 0 or agb2 <= p2 gives plain 2par_pwr.
++    ! ======================================================================
+ 
++    real(r8),intent(in)  :: d, p1, p2, bj, agb2, c2b
++    real(r8),intent(out) :: blmax
++    real(r8),intent(out),optional :: dblmaxdd
++    real(r8), parameter  :: dlo = 2.5_r8     ! Jenkins et al. (2003) minimum dbh [cm]
++    real(r8) :: e, dstar, m, dm, bl0, dbl0
++
++    bl0  = (p1*d**p2) / c2b
++    dbl0 = p1*p2*d**(p2-1.0_r8) / c2b
++    m = 1.0_r8; dm = 0.0_r8
++    e = agb2 - p2
++    if (bj > 0.0_r8 .and. e > 0.0_r8) then
++       dstar = bj / e
++       if (d < dstar .and. dlo < dstar) then
++          if (d >= dlo) then
++             m  = exp(bj/d - bj/dstar) * (d/dstar)**e
++             dm = m * (e/d - bj/(d*d))
++          else
++             m  = exp(bj/dlo - bj/dstar) * (dlo/dstar)**e
++          end if
++       end if
++    end if
++    blmax = bl0 * m
++    if(present(dblmaxdd))then
++       dblmaxdd = dbl0 * m + bl0 * dm
++    end if
++
++    return
++  end subroutine d2blmax_2pwr_jenkins
++
+   ! ===========================================================================
+   
+   subroutine dh2blmax_2pwr(d,p1,p2,dbh_maxh,c2b,blmax,dblmaxdd)
+--- a/biogeochem/FatesCohortMod.F90
++++ b/biogeochem/FatesCohortMod.F90
+@@ -262,6 +262,8 @@
+     real(r8) :: dndt      ! time derivative of cohort size [n/year]
+     real(r8) :: dhdt      ! time derivative of height [m/year]
+     real(r8) :: ddbhdt    ! time derivative of dbh [cm/year]
++    real(r8) :: ddbh_rm   ! RHESSys host patch (rhessys_host_suppress): running mean of ddbhdt over ~1 yr
++                          ! (e-folding 1 yr, updated daily) [cm/year]; new cohorts start at 1 cm/yr
+ 
+     !---------------------------------------------------------------------------
+ 
+@@ -450,6 +452,7 @@
+       this%dndt                    = nan 
+       this%dhdt                    = nan 
+       this%ddbhdt                  = nan
++      this%ddbh_rm                 = nan
+    
+       ! FIRE
+       this%fraction_crown_burned   = nan 
+@@ -607,6 +610,7 @@
+       this%efleaf_coh   = elongf_leaf
+       this%effnrt_coh   = elongf_fnrt
+       this%efstem_coh   = elongf_stem
++      this%ddbh_rm      = 1.0_r8   ! RHESSys host patch: no growth history yet (not in the restart)
+ 
+       ! This routine may be called during restarts, and at this point in the call sequence
+       ! the actual cohort data is unknown, as this is really only used for allocation
+@@ -792,6 +796,7 @@
+       copyCohort%dndt                    = this%dndt
+       copyCohort%dhdt                    = this%dhdt
+       copyCohort%ddbhdt                  = this%ddbhdt
++      copyCohort%ddbh_rm                 = this%ddbh_rm
+ 
+       ! FIRE
+       copyCohort%fraction_crown_burned   = this%fraction_crown_burned
+--- a/main/EDMainMod.F90
++++ b/main/EDMainMod.F90
+@@ -700,6 +700,9 @@
+ 
+           currentCohort%dhdt      = (currentCohort%height-height_old)/hlm_freq_day
+           currentCohort%ddbhdt    = (currentCohort%dbh-dbh_old)/hlm_freq_day
++          ! RHESSys host patch (rhessys_host_suppress): ~1-yr running mean of the dbh growth rate
++          currentCohort%ddbh_rm   = currentCohort%ddbh_rm + &
++               (currentCohort%ddbhdt - currentCohort%ddbh_rm) * hlm_freq_day
+ 
+           ! Carbon assimilate has been spent at this point
+           ! and can now be safely zero'd
+--- a/main/EDTypesMod.F90
++++ b/main/EDTypesMod.F90
+@@ -321,6 +321,11 @@
+ 
+   type, public :: ed_site_type
+      
++     ! RHESSys host patch (rhessys_host_mort_disturb, 2026-10-30): per-site override of
++     ! fates_mort_disturb_frac (share of canopy mortality that creates a new disturbed patch);
++     ! < 0 = use the parameter. Set by the host each run (not in the restart file).
++     real(r8) :: host_mort_disturb_frac = -1.0_r8
++
+      ! POINTERS  
+      type (fates_patch_type), pointer :: oldest_patch => null()   ! pointer to oldest patch at the site  
+      type (fates_patch_type), pointer :: youngest_patch => null() ! pointer to yngest patch at the site
+--- a/main/FatesInventoryInitMod.F90
++++ b/main/FatesInventoryInitMod.F90
+@@ -967,6 +967,8 @@
+          temp_cohort%n           = c_nplant * cpatch%area / real(ncohorts_to_create,r8)
+          
+          temp_cohort%crowndamage = 1  ! assume undamaged 
++         temp_cohort%coage       = 0.0_r8  ! RHESSys host fix: was never set (allocate gives garbage, often NaN,
++                                           ! and a NaN coage blocks every fusion test in fuse_cohorts)
+ 
+          if( c_dbh> 0._r8)then
+             temp_cohort%dbh         = c_dbh
+--- a/parteh/PRTAllometricCNPMod.F90
++++ b/parteh/PRTAllometricCNPMod.F90
+@@ -247,6 +247,12 @@
+   ! l2fr is getting smaller.
+   logical, parameter :: use_unrestricted_contraction = .true.
+ 
++  ! RHESSys host patch (rhessys_host_l2fr_max, 2026-10-24): upper bound on the dynamic leaf-to-fineroot
++  ! ratio. The PID update below only has a floor (l2fr_min); in plants that stay N-limited with full C
++  ! storage it raises l2fr without limit, and the fine roots then take all the C (no stem growth).
++  ! Set by the host (-demog_l2fr_max); <= 0 = no bound (stock FATES).
++  real(r8), public :: host_l2fr_max = -1.0_r8
++
+   ! -------------------------------------------------------------------------------------
+   ! This is the core type that holds this specific
+   ! plant reactive transport (PRT) module
+@@ -866,6 +872,7 @@
+     ! now carbon gain, such as newly recruited plants in a dark understory
+ 
+     l2fr = max(l2fr_min, l2fr + l2fr_delta)
++    if (host_l2fr_max > 0.0_r8) l2fr = min(l2fr, host_l2fr_max)   ! RHESSys host patch
+ 
+     ! Find the updated target fineroot biomass
+     call bfineroot(dbh,ipft,canopy_trim, l2fr, elongf_fnrt, target_c(fnrt_organ),target_dcdd(fnrt_organ))
