@@ -133,7 +133,23 @@ struct stream_list_object construct_stream_routing_topology(
 		stream_network_ini[i].previous_Qin=0.0;
 		stream_network_ini[i].Qin=0.0;
 		stream_network_ini[i].Qout=0.0;
-	
+		stream_network_ini[i].water_depth=0.0;
+		stream_network_ini[i].reservoir.initial_storage=0.0;
+		stream_network_ini[i].NO3_in = stream_network_ini[i].NH4_in = 0.0;
+		stream_network_ini[i].DON_in = stream_network_ini[i].DOC_in = 0.0;
+		stream_network_ini[i].NO3_out = stream_network_ini[i].NH4_out = 0.0;
+		stream_network_ini[i].DON_out = stream_network_ini[i].DOC_out = 0.0;
+		stream_network_ini[i].lateral_NO3 = stream_network_ini[i].lateral_NH4 = 0.0;
+		stream_network_ini[i].lateral_DON = stream_network_ini[i].lateral_DOC = 0.0;
+		stream_network_ini[i].sediment_in = stream_network_ini[i].sediment_out = 0.0;
+		stream_network_ini[i].lateral_sediment = 0.0;
+		stream_network_ini[i].POC_in = stream_network_ini[i].POC_out = 0.0;
+		stream_network_ini[i].PON_in = stream_network_ini[i].PON_out = 0.0;
+		stream_network_ini[i].lateral_POC = stream_network_ini[i].lateral_PON = 0.0;
+		stream_network_ini[i].lateral_POC_sed = stream_network_ini[i].lateral_PON_sed = 0.0;
+		stream_network_ini[i].SPOC_in = stream_network_ini[i].SPON_in = 0.0;
+		stream_network_ini[i].SPOC_out = stream_network_ini[i].SPON_out = 0.0;
+
 		/*find neighbouring hillslopes by reach_ID, one hill ID is reach_ID-1, another is reach_ID*/
 		
 		

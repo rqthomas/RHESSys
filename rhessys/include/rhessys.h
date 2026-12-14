@@ -525,6 +525,16 @@ double previous_Qin; /* m3/s */
 double Qin; /* m3/s */
 double previous_lateral_input; /* m2/s */
 double Qout; /* m3/s */
+/* solute and particle routing: loads in kg/day; *_in = received from upstream reaches (inbox),
+   *_out = leaving the reach outlet, lateral_* = from lateral input patches and neighbour hillslopes */
+double NO3_in, NH4_in, DON_in, DOC_in;          /* grow mode only */
+double NO3_out, NH4_out, DON_out, DOC_out;
+double lateral_NO3, lateral_NH4, lateral_DON, lateral_DOC;
+double sediment_in, sediment_out, lateral_sediment;
+double POC_in, POC_out, PON_in, PON_out;        /* suspended POC/PON, all particle classes */
+double lateral_POC, lateral_PON;                /* all lateral POC/PON (includes lateral_POC_sed) */
+double lateral_POC_sed, lateral_PON_sed;        /* soil organic matter carried with eroded sediment */
+double SPOC_in, SPON_in, SPOC_out, SPON_out;    /* sediment-bound soil OM part of POC/PON */
 };
 
 struct stream_list_object

@@ -31,33 +31,59 @@
 
 void	output_stream_routing(			
 					 struct	stream_network_object  *stream_network,
+					 struct command_line_object *command_line,
 					 struct	date	date,
 					 FILE *outfile)
 {
-	/*------------------------------------------------------*/
-	/*	Local Function Declarations.						*/
-	/*------------------------------------------------------*/
-	
-	/*------------------------------------------------------*/
-	/*	Local Variable Definition. 							*/
-	/*------------------------------------------------------*/
-	
 	/*--------------------------------------------------------------*/
-	/*      Output streamflow routing results.								*/
+	/*      Output streamflow routing results.			*/
+	/*	Columns: day month year reach_ID Qout(m3/day)		*/
+	/*	         lateral_input(m3/day) Qin(m3/day)		*/
+	/*	         water_depth(m) reservoir_storage(ha-m)		*/
+	/*	Grow mode (-g): NO3_out NH4_out DON_out DOC_out		*/
+	/*	         sediment_out lateral_NO3 lateral_NH4		*/
+	/*	         lateral_DON lateral_DOC lateral_sediment	*/
+	/*	Else: sediment_out lateral_sediment			*/
+	/*	Then: POC_out PON_out lateral_POC lateral_PON		*/
+	/*	         lateral_POC_sed lateral_PON_sed		*/
+	/*	Loads kg/day (N as N, C as C); lateral_* = from lateral	*/
+	/*	input patches and neighbour hillslopes; lateral_POC/PON	*/
+	/*	include lateral_POC/PON_sed (eroded soil organic matter)	*/
 	/*--------------------------------------------------------------*/
-	
-
-	fprintf(outfile, "%ld %ld %ld %d %lf %lf %lf %lf %lf\n", 
-                date.day,
-		date.month,
-		date.year,
-                stream_network[0].reach_ID,
-                stream_network[0].Qout * 86400,
-		stream_network[0].previous_lateral_input * stream_network[0].length * 86400,
-                stream_network[0].previous_Qin * 86400,
-		stream_network[0].water_depth,
-		stream_network[0].reservoir.initial_storage/10000);
-
-
+	if (command_line[0].grow_flag > 0)
+		fprintf(outfile, "%ld %ld %ld %d %lf %lf %lf %lf %lf %e %e %e %e %e %e %e %e %e %e",
+			date.day,
+			date.month,
+			date.year,
+			stream_network[0].reach_ID,
+			stream_network[0].Qout * 86400,
+			stream_network[0].previous_lateral_input * stream_network[0].length * 86400,
+			stream_network[0].previous_Qin * 86400,
+			stream_network[0].water_depth,
+			stream_network[0].reservoir.initial_storage/10000,
+			stream_network[0].NO3_out, stream_network[0].NH4_out,
+			stream_network[0].DON_out, stream_network[0].DOC_out,
+			stream_network[0].sediment_out,
+			stream_network[0].lateral_NO3, stream_network[0].lateral_NH4,
+			stream_network[0].lateral_DON, stream_network[0].lateral_DOC,
+			stream_network[0].lateral_sediment);
+	else
+		fprintf(outfile, "%ld %ld %ld %d %lf %lf %lf %lf %lf %lf %lf",
+			date.day,
+			date.month,
+			date.year,
+			stream_network[0].reach_ID,
+			stream_network[0].Qout * 86400,
+			stream_network[0].previous_lateral_input * stream_network[0].length * 86400,
+			stream_network[0].previous_Qin * 86400,
+			stream_network[0].water_depth,
+			stream_network[0].reservoir.initial_storage/10000,
+			stream_network[0].sediment_out,
+			stream_network[0].lateral_sediment);
+	fprintf(outfile, " %e %e %e %e %e %e",
+		stream_network[0].POC_out, stream_network[0].PON_out,
+		stream_network[0].lateral_POC, stream_network[0].lateral_PON,
+		stream_network[0].lateral_POC_sed, stream_network[0].lateral_PON_sed);
+	fprintf(outfile, "\n");
 	return;
 } /*end output_stream_routing*/

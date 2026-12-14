@@ -45,6 +45,9 @@ void	execute_state_output_event(
 		struct	date,
 		struct	command_line_object *,
 		FILE	*);
+	void output_stream_routing_state(
+		struct	world_object *,
+		FILE	*);
 	/*--------------------------------------------------------------*/
 	/*	Local variable definition.									*/
 	/*--------------------------------------------------------------*/
@@ -107,6 +110,11 @@ void	execute_state_output_event(
 		output_basin_state(world[0].basins[b], current_date, command_line, outfile);
         printf("output basin state finished\n");
 	}
+	/*--------------------------------------------------------------*/
+	/*	stream reach state, after all basins (-str)		*/
+	/*--------------------------------------------------------------*/
+	if (command_line[0].stream_routing_flag == 1)
+		output_stream_routing_state(world, outfile);
 	fclose(outfile);
     printf("output basin state file closed\n");
 	return;

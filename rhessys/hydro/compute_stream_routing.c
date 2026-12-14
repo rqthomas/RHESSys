@@ -43,8 +43,6 @@ double  compute_stream_routing(struct command_line_object *command_line,
 						 int  num_reaches,
 						 struct	date	current_date)
 {
-    /* Unused parameters retained for interface compatibility: command_line. */
-    (void)command_line;
 	/*--------------------------------------------------------------*/
 	/*	Local function definition.				*/
 	/*--------------------------------------------------------------*/
@@ -78,7 +76,9 @@ double  compute_stream_routing(struct command_line_object *command_line,
     double lateral_input_flow,streamflow;
 	/* Cleanup note: removed unused accumulator sum (only written, never consumed). */
 	double Qout,Qin,previous_lateral_input,length,initial_flow;
-	
+	double lateral_NO3, lateral_NH4, lateral_DON, lateral_DOC;   /* kg/day */
+	double lateral_sediment, lateral_POC_sed, lateral_PON_sed;   /* kg/day */
+
 
 	struct patch_object *patch;
 	struct hillslope_object *hillslope;
@@ -99,22 +99,40 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		/* guard: ensure length > 0 before dividing by it below */
 		if(stream_network[i].length <= 0) stream_network[i].length = 1.0;
 		initial_flow=0.0;
+		lateral_NO3 = lateral_NH4 = lateral_DON = lateral_DOC = 0.0;
+		lateral_sediment = 0.0;
+		lateral_POC_sed = lateral_PON_sed = 0.0;
 	   for (j=0; j <stream_network[i].num_lateral_inputs; j++) {
 	            patch=stream_network[i].lateral_inputs[j];
-		   if (patch[0].drainage_type == STREAM  ){
+			/* every patch the stream table lists as a lateral input contributes. With a flow table (-r)
+			   only STREAM-drainage patches carry streamflow, so other patches add nothing; with TOPMODEL
+			   routing (no -r) every patch's streamflow is its return flow, and a STREAM-only test would
+			   give Qout = 0 in every reach */
 	      		lateral_input_flow += (patch[0].streamflow)*patch[0].area/dt/(stream_network[i].length); //unit:m2/s
-			   }
-		   
-	
+			if (command_line[0].grow_flag > 0) {
+				lateral_NO3 += patch[0].streamflow_NO3 * patch[0].area;   /* kg N/day */
+				lateral_NH4 += patch[0].streamflow_NH4 * patch[0].area;
+				lateral_DON += patch[0].streamflow_DON * patch[0].area;
+				lateral_DOC += patch[0].streamflow_DOC * patch[0].area;   /* kg C/day */
+			}
+			lateral_sediment += patch[0].streamflow_sediment * patch[0].area;   /* kg/day */
+			lateral_POC_sed += patch[0].streamflow_sedC * patch[0].area;        /* eroded soil organic matter */
+			lateral_PON_sed += patch[0].streamflow_sedN * patch[0].area;
 	}
 
 /* route hillslope groundwater base flow through the reaches: each hillslope's base_flow enters the
    reach(es) listing it as a neighbour hill (hillslope reach_ID-1 or reach_ID). A hillslope that
-   neighbours two reaches would be counted twice, so stream tables should give each hillslope one reach */
+   neighbours two reaches would be counted twice, so stream tables should give each hillslope one reach.
+   Its solutes come with it (kg/m2/day x m2 = kg/day) */
 		for (j=0; j <stream_network[i].num_neighbour_hills; j++) {
 			hillslope=stream_network[i].neighbour_hill[j];
 			lateral_input_flow += (hillslope[0].base_flow)*hillslope[0].area/dt/(stream_network[i].length); //unit:m2/s
-						
+			if (command_line[0].grow_flag > 0) {
+				lateral_NO3 += hillslope[0].streamflow_NO3 * hillslope[0].area;
+				lateral_NH4 += hillslope[0].streamflow_NH4 * hillslope[0].area;
+				lateral_DON += hillslope[0].streamflow_DON * hillslope[0].area;
+				lateral_DOC += hillslope[0].streamflow_DOC * hillslope[0].area;
+			}
 		}
           
 	   /*calulate alfa from manning conductivity, wetperimeter, and streamslope*/
@@ -162,15 +180,53 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		stream_network[i].previous_lateral_input=lateral_input_flow;
 		stream_network[i].previous_Qin=Qin;
 		stream_network[i].Qin=0.0;
-		
+
+		/* solutes, sediment and particles: conservative, outlet load = upstream + lateral load */
+		if (command_line[0].grow_flag > 0) {
+			stream_network[i].NO3_out = stream_network[i].NO3_in + lateral_NO3;
+			stream_network[i].NH4_out = stream_network[i].NH4_in + lateral_NH4;
+			stream_network[i].DON_out = stream_network[i].DON_in + lateral_DON;
+			stream_network[i].DOC_out = stream_network[i].DOC_in + lateral_DOC;
+		}
+		stream_network[i].sediment_out = stream_network[i].sediment_in + lateral_sediment;
+		stream_network[i].POC_out = stream_network[i].POC_in + lateral_POC_sed;
+		stream_network[i].PON_out = stream_network[i].PON_in + lateral_PON_sed;
+		stream_network[i].SPOC_out = stream_network[i].SPOC_in + lateral_POC_sed;
+		stream_network[i].SPON_out = stream_network[i].SPON_in + lateral_PON_sed;
+		stream_network[i].lateral_NO3 = lateral_NO3;
+		stream_network[i].lateral_NH4 = lateral_NH4;
+		stream_network[i].lateral_DON = lateral_DON;
+		stream_network[i].lateral_DOC = lateral_DOC;
+		stream_network[i].lateral_sediment = lateral_sediment;
+		stream_network[i].lateral_POC_sed = lateral_POC_sed;
+		stream_network[i].lateral_PON_sed = lateral_PON_sed;
+		stream_network[i].lateral_POC = lateral_POC_sed;
+		stream_network[i].lateral_PON = lateral_PON_sed;
+		stream_network[i].NO3_in = stream_network[i].NH4_in = 0.0;
+		stream_network[i].DON_in = stream_network[i].DOC_in = 0.0;
+		stream_network[i].sediment_in = 0.0;
+		stream_network[i].POC_in = stream_network[i].PON_in = 0.0;
+		stream_network[i].SPOC_in = stream_network[i].SPON_in = 0.0;
+
         /*calulate income flow  for downstream neighbours */
 	     for (j=0; j< stream_network[i].num_downstream_neighbours; j++) {
 			 downstream_neighbour=stream_network[i].downstream_neighbours[j];
                             for(k=i;k<num_reaches;k++)
                                if(stream_network[k].reach_ID == downstream_neighbour){
                                     stream_network[k].Qin += Qout/stream_network[i].num_downstream_neighbours;
-					break;			
-	}	
+					if (command_line[0].grow_flag > 0) {
+						stream_network[k].NO3_in += stream_network[i].NO3_out / stream_network[i].num_downstream_neighbours;
+						stream_network[k].NH4_in += stream_network[i].NH4_out / stream_network[i].num_downstream_neighbours;
+						stream_network[k].DON_in += stream_network[i].DON_out / stream_network[i].num_downstream_neighbours;
+						stream_network[k].DOC_in += stream_network[i].DOC_out / stream_network[i].num_downstream_neighbours;
+					}
+					stream_network[k].sediment_in += stream_network[i].sediment_out / stream_network[i].num_downstream_neighbours;
+					stream_network[k].POC_in += stream_network[i].POC_out / stream_network[i].num_downstream_neighbours;
+					stream_network[k].PON_in += stream_network[i].PON_out / stream_network[i].num_downstream_neighbours;
+					stream_network[k].SPOC_in += stream_network[i].SPOC_out / stream_network[i].num_downstream_neighbours;
+					stream_network[k].SPON_in += stream_network[i].SPON_out / stream_network[i].num_downstream_neighbours;
+					break;
+	}
 	}
 	}
  
