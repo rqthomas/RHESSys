@@ -149,6 +149,9 @@ struct stream_list_object construct_stream_routing_topology(
 		stream_network_ini[i].lateral_POC_sed = stream_network_ini[i].lateral_PON_sed = 0.0;
 		stream_network_ini[i].SPOC_in = stream_network_ini[i].SPON_in = 0.0;
 		stream_network_ini[i].SPOC_out = stream_network_ini[i].SPON_out = 0.0;
+		stream_network_ini[i].lateral_POC_labile = stream_network_ini[i].lateral_PON_labile = 0.0;
+		stream_network_ini[i].CPOC_in = stream_network_ini[i].CPON_in = 0.0;
+		stream_network_ini[i].CPOC_out = stream_network_ini[i].CPON_out = 0.0;
 
 		/*find neighbouring hillslopes by reach_ID, one hill ID is reach_ID-1, another is reach_ID*/
 		
@@ -165,6 +168,22 @@ struct stream_list_object construct_stream_routing_topology(
 				if(hillID==stream_network_ini[i].reach_ID-1) neighbour_hill_count_0=1;
 				if(hillID==stream_network_ini[i].reach_ID) neighbour_hill_count_1=1;
 				
+			}
+			/* leaf litterfall into the channel: each stream-side patch of this reach sends
+			   overhang x channel area / total patch area of its litterfall to the stream */
+			{
+				double a_patches = 0.0, a_channel, frac;
+				for (j=0; j< stream_network_ini[i].num_lateral_inputs; ++j)
+					if (stream_network_ini[i].lateral_inputs[j] != NULL)
+						a_patches += stream_network_ini[i].lateral_inputs[j][0].area;
+				a_channel = stream_network_ini[i].top_width * stream_network_ini[i].length;
+				for (j=0; j< stream_network_ini[i].num_lateral_inputs; ++j) {
+					struct patch_object *p = stream_network_ini[i].lateral_inputs[j];
+					if ((p == NULL) || (a_patches <= 0.0)) continue;
+					frac = p[0].landuse_defaults[0][0].stream_litter_overhang * a_channel / a_patches;
+					frac = (frac > 1.0) ? 1.0 : frac;
+					if (frac > p[0].stream_litter_frac) p[0].stream_litter_frac = frac;
+				}
 			}
 		}
 		neighbour_hill_num=neighbour_hill_count_0+neighbour_hill_count_1;

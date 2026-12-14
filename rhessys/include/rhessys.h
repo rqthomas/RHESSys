@@ -534,6 +534,8 @@ double sediment_in, sediment_out, lateral_sediment;
 double POC_in, POC_out, PON_in, PON_out;        /* suspended POC/PON, all particle classes */
 double lateral_POC, lateral_PON;                /* all lateral POC/PON (includes lateral_POC_sed) */
 double lateral_POC_sed, lateral_PON_sed;        /* soil organic matter carried with eroded sediment */
+double lateral_POC_labile, lateral_PON_labile;  /* labile (litr1) part of the leaf litter in lateral_POC/PON */
+double CPOC_in, CPON_in, CPOC_out, CPON_out;    /* coarse (leaf litter) part of POC/PON */
 double SPOC_in, SPON_in, SPOC_out, SPON_out;    /* sediment-bound soil OM part of POC/PON */
 };
 
@@ -1212,6 +1214,7 @@ struct  landuse_default
 	double  salience_10km2km_prob;			/* 0-1 */
 	double  salience_10km5km_prob;			/* 0-1 */
 	double  salience_10km10km_prob;			/* 0-1 */
+	double  stream_litter_overhang;			/* multiplier on channel area (top width x length) receiving leaf litterfall from stream-side patches; 0 = off */
 
         double  fertilizer_NO3;                                 /* kg/m2/day    */
         double  fertilizer_NH4;                                 /* kg/m2/day    */
@@ -2016,6 +2019,11 @@ struct patch_object
         double  surface_sedN;           /* kgN/m2 - soil organic N carried by surface_sediment (state) */
         double  streamflow_sedC;        /* kgC/m2/day - sediment-borne organic C delivered to the stream */
         double  streamflow_sedN;        /* kgN/m2/day */
+        double  streamflow_POC;         /* kgC/m2/day - leaf litter falling into the channel (stream-side patches) */
+        double  streamflow_PON;         /* kgN/m2/day */
+        double  streamflow_POC_labile;  /* kgC/m2/day - labile (litr1) part of streamflow_POC */
+        double  streamflow_PON_labile;  /* kgN/m2/day */
+        double  stream_litter_frac;     /* 0-1 - share of the patch's leaf litterfall that lands in the channel */
         double  road_cut_depth;         /* m */
         double  rain_throughfall;       /* m water      */
         double  recharge;       /* m water      */

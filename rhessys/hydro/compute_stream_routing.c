@@ -78,6 +78,7 @@ double  compute_stream_routing(struct command_line_object *command_line,
 	double Qout,Qin,previous_lateral_input,length,initial_flow;
 	double lateral_NO3, lateral_NH4, lateral_DON, lateral_DOC;   /* kg/day */
 	double lateral_sediment, lateral_POC_sed, lateral_PON_sed;   /* kg/day */
+	double lateral_POC, lateral_PON, lateral_POC_labile, lateral_PON_labile;   /* kg/day, leaf litter */
 
 
 	struct patch_object *patch;
@@ -102,6 +103,7 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		lateral_NO3 = lateral_NH4 = lateral_DON = lateral_DOC = 0.0;
 		lateral_sediment = 0.0;
 		lateral_POC_sed = lateral_PON_sed = 0.0;
+		lateral_POC = lateral_PON = lateral_POC_labile = lateral_PON_labile = 0.0;
 	   for (j=0; j <stream_network[i].num_lateral_inputs; j++) {
 	            patch=stream_network[i].lateral_inputs[j];
 			/* every patch the stream table lists as a lateral input contributes. With a flow table (-r)
@@ -116,6 +118,10 @@ double  compute_stream_routing(struct command_line_object *command_line,
 				lateral_DOC += patch[0].streamflow_DOC * patch[0].area;   /* kg C/day */
 			}
 			lateral_sediment += patch[0].streamflow_sediment * patch[0].area;   /* kg/day */
+			lateral_POC += patch[0].streamflow_POC * patch[0].area;             /* leaf litter, kg C/day */
+			lateral_PON += patch[0].streamflow_PON * patch[0].area;
+			lateral_POC_labile += patch[0].streamflow_POC_labile * patch[0].area;
+			lateral_PON_labile += patch[0].streamflow_PON_labile * patch[0].area;
 			lateral_POC_sed += patch[0].streamflow_sedC * patch[0].area;        /* eroded soil organic matter */
 			lateral_PON_sed += patch[0].streamflow_sedN * patch[0].area;
 	}
@@ -189,8 +195,10 @@ double  compute_stream_routing(struct command_line_object *command_line,
 			stream_network[i].DOC_out = stream_network[i].DOC_in + lateral_DOC;
 		}
 		stream_network[i].sediment_out = stream_network[i].sediment_in + lateral_sediment;
-		stream_network[i].POC_out = stream_network[i].POC_in + lateral_POC_sed;
-		stream_network[i].PON_out = stream_network[i].PON_in + lateral_PON_sed;
+		stream_network[i].POC_out = stream_network[i].POC_in + lateral_POC + lateral_POC_sed;
+		stream_network[i].PON_out = stream_network[i].PON_in + lateral_PON + lateral_PON_sed;
+		stream_network[i].CPOC_out = stream_network[i].CPOC_in + lateral_POC;   /* leaf litter is coarse */
+		stream_network[i].CPON_out = stream_network[i].CPON_in + lateral_PON;
 		stream_network[i].SPOC_out = stream_network[i].SPOC_in + lateral_POC_sed;
 		stream_network[i].SPON_out = stream_network[i].SPON_in + lateral_PON_sed;
 		stream_network[i].lateral_NO3 = lateral_NO3;
@@ -200,13 +208,16 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		stream_network[i].lateral_sediment = lateral_sediment;
 		stream_network[i].lateral_POC_sed = lateral_POC_sed;
 		stream_network[i].lateral_PON_sed = lateral_PON_sed;
-		stream_network[i].lateral_POC = lateral_POC_sed;
-		stream_network[i].lateral_PON = lateral_PON_sed;
+		stream_network[i].lateral_POC = lateral_POC + lateral_POC_sed;   /* total lateral POC: leaf litter + eroded */
+		stream_network[i].lateral_PON = lateral_PON + lateral_PON_sed;
+		stream_network[i].lateral_POC_labile = lateral_POC_labile;
+		stream_network[i].lateral_PON_labile = lateral_PON_labile;
 		stream_network[i].NO3_in = stream_network[i].NH4_in = 0.0;
 		stream_network[i].DON_in = stream_network[i].DOC_in = 0.0;
 		stream_network[i].sediment_in = 0.0;
 		stream_network[i].POC_in = stream_network[i].PON_in = 0.0;
 		stream_network[i].SPOC_in = stream_network[i].SPON_in = 0.0;
+		stream_network[i].CPOC_in = stream_network[i].CPON_in = 0.0;
 
         /*calulate income flow  for downstream neighbours */
 	     for (j=0; j< stream_network[i].num_downstream_neighbours; j++) {
@@ -225,6 +236,8 @@ double  compute_stream_routing(struct command_line_object *command_line,
 					stream_network[k].PON_in += stream_network[i].PON_out / stream_network[i].num_downstream_neighbours;
 					stream_network[k].SPOC_in += stream_network[i].SPOC_out / stream_network[i].num_downstream_neighbours;
 					stream_network[k].SPON_in += stream_network[i].SPON_out / stream_network[i].num_downstream_neighbours;
+					stream_network[k].CPOC_in += stream_network[i].CPOC_out / stream_network[i].num_downstream_neighbours;
+					stream_network[k].CPON_in += stream_network[i].CPON_out / stream_network[i].num_downstream_neighbours;
 					break;
 	}
 	}

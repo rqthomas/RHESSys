@@ -635,8 +635,9 @@ void add_headers(struct world_output_file_object *world_output_files,
 				"lateral_NO3", "lateral_NH4", "lateral_DON", "lateral_DOC", "lateral_sediment");
 		else
 			fprintf(outfile, " %s %s", "sediment_out", "lateral_sediment");
-		fprintf(outfile, " %s %s %s %s %s %s",
-				"POC_out", "PON_out", "lateral_POC", "lateral_PON", "lateral_POC_sed", "lateral_PON_sed");
+		fprintf(outfile, " %s %s %s %s %s %s %s %s",
+				"POC_out", "PON_out", "lateral_POC", "lateral_PON", "lateral_POC_labile", "lateral_PON_labile",
+				"lateral_POC_sed", "lateral_PON_sed");
 		fprintf(outfile, "\n");
 	}	
 	return;
