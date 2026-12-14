@@ -57,6 +57,23 @@ void	execute_state_output_event(
 	/*--------------------------------------------------------------*/
 	/*	Try to open the world file in read mode.					*/
 	/*--------------------------------------------------------------*/
+	/*--------------------------------------------------------------*/
+	/*	A tec event at day D hour H runs before hour H of day D. At	*/
+	/*	hour 1 that is before anything of day D (the end of day D-1),	*/
+	/*	the only point where all pools belong to the same moment; a	*/
+	/*	restart from it with -st Y M D 1 reproduces a continuous run.	*/
+	/*	At any other hour, day D's daily_I step (phenology,		*/
+	/*	litterfall) and part of its hours have run but not its	*/
+	/*	daily_F step (soil BGC, stream routing): such a state cannot	*/
+	/*	be restarted exactly.						*/
+	/*--------------------------------------------------------------*/
+	if (current_date.hour != 1)
+		fprintf(stderr, "WARNING: output_current_state at hour %ld of %ld-%ld-%ld: the state is taken partway through the "
+			"day and a restart from it will not match a continuous run. For an exact restart write it at hour 1 "
+			"(%ld %ld %ld 1 output_current_state, the end of the previous day) and restart with -st %ld %ld %ld 1.\n",
+			current_date.hour, current_date.year, current_date.month, current_date.day,
+			current_date.year, current_date.month, current_date.day,
+			current_date.year, current_date.month, current_date.day);
 	sprintf(ext,".Y%4ldM%ldD%ldH%ld",current_date.year,
 		current_date.month,
 		current_date.day,
