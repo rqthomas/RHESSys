@@ -536,6 +536,20 @@ double lateral_POC, lateral_PON;                /* all lateral POC/PON (includes
 double lateral_POC_sed, lateral_PON_sed;        /* soil organic matter carried with eroded sediment */
 double lateral_POC_labile, lateral_PON_labile;  /* labile (litr1) part of the leaf litter in lateral_POC/PON */
 double CPOC_in, CPON_in, CPOC_out, CPON_out;    /* coarse (leaf litter) part of POC/PON */
+/* in-stream processing (-strbgc; compute_stream_bgc.c): DOC/DON above are the labile pool, DOCr/DONr the
+   refractory pool (stream_lat_DOM_labile_frac of the lateral load is labile, the rest refractory) */
+double DOCr_in, DONr_in;                   /* kg/day - refractory load received from upstream reaches */
+double DOCr_out, DONr_out;                 /* kg/day - refractory load leaving the reach outlet */
+double lateral_DOCr, lateral_DONr;         /* kg/day - refractory part of lateral_DOC / lateral_DON */
+double hold_NO3, hold_NH4, hold_DON, hold_DOC, hold_DONr, hold_DOCr; /* kg - dissolved loads held in a dry reach (Q <= 0) until flow returns (state) */
+double H_L;                               /* m/day - hydraulic load Q / A_bed */
+double w_wet;                             /* m - bed width used for in-stream processing (hydraulic geometry or bottom_width) */
+double DOM_dec_C;                         /* kg C/day - DOC + DOCr mineralized */
+double DOMr_dec_C;                        /* kg C/day - refractory DOC mineralized (included in DOM_dec_C) */
+double N_mineral;                         /* kg N/day - DON + DONr mineralized to NH4 */
+double stream_CO2;                        /* kg C/day - respired */
+double stream_denitrif;                   /* kg N/day - denitrified */
+double stream_nitrif;                     /* kg N/day - NH4 nitrified to NO3 */
 /* stream temperature (-strtemp; compute_stream_temperature.c) */
 double T_gw_mem, T_sub_mem;                /* C - running means of air temperature for groundwater / soil water (state) */
 double heat_in;                            /* m3/day x C - advected heat from upstream reaches (inbox) */
@@ -556,6 +570,22 @@ struct stream_list_object
         double streamflow;
         struct stream_network_object *stream_network;
         int temp_flag;                  /* 1 = stream temperature on (-strtemp) */
+        int bgc_flag;                   /* 1 = in-stream processing on (-strbgc) */
+        };
+/*----------------------------------------------------------*/
+/*      In-stream processing parameters (-strbgc <file>)    */
+/*----------------------------------------------------------*/
+struct stream_bgc_defaults
+        {
+        double Q10;        /* temperature factor fT = Q10^((T-20)/10) (Wollheim et al. 2008: 2) */
+        double vf_DOC, vf_DON; /* m/day - labile DOC / DON mineralization uptake velocities */
+        double vf_denit;   /* m/day - denitrification uptake velocity */
+        double vf_nit;     /* m/day - nitrification uptake velocity, NH4 -> NO3 */
+        double vf_DOMr;    /* m/day - refractory DOM mineralization uptake velocity (default 0) */
+        double lat_DOM_labile_frac; /* (DIM) - share of lateral DOC/DON entering the labile pool; rest refractory (default 1 = one pool) */
+        double hg_width_a, hg_width_b; /* wetted width w = a (Q m3/s)^b for in-stream processing (a = 0: bottom_width) */
+        int num_lake_reaches;  /* reaches inside a lake/reservoir: no in-stream processing (pass-through) */
+        int *lake_reaches;     /* their reach IDs (stream_bgc_lake_reaches <file> in the -strbgc file) */
         };
 /*----------------------------------------------------------*/
 /*      Stream temperature parameters (-strtemp <file>)     */
@@ -2445,6 +2475,7 @@ struct  command_line_object
         int             surface_routing_flag;
         int             stream_routing_flag;
         int             stream_temp_flag;      /* -strtemp <file>: stream temperature */
+        int             stream_bgc_flag;       /* -strbgc <file>: in-stream processing */
         int             spinmode_flag;         /* -spinmode <ndep_mult> <years>: accelerated spin-up period */
         int             spin_active;           /* 1 while the spin-up period lasts (set daily in execute_tec) */
         double          spin_ndep_mult;        /* N deposition multiplier during the spin-up period */
@@ -2486,6 +2517,8 @@ struct  command_line_object
         int             multiscale_flag;
 	int	        parallel_flag;
         char    stream_temp_filename[FILEPATH_LEN];
+        char    stream_bgc_filename[FILEPATH_LEN];
+        struct stream_bgc_defaults *stream_bgc;
         struct stream_temp_defaults *stream_temp;
         char    *output_prefix;
         char    WUI_filename[FILEPATH_LEN]; 

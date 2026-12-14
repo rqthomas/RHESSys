@@ -638,6 +638,10 @@ void add_headers(struct world_output_file_object *world_output_files,
 		fprintf(outfile, " %s %s %s %s %s %s %s %s",
 				"POC_out", "PON_out", "lateral_POC", "lateral_PON", "lateral_POC_labile", "lateral_PON_labile",
 				"lateral_POC_sed", "lateral_PON_sed");
+		if (command_line[0].stream_bgc_flag == 1)
+			fprintf(outfile, " %s %s %s %s %s %s %s %s %s %s %s %s",
+				"DOM_dec_C", "N_mineral", "stream_CO2", "stream_denitrif", "stream_nitrif",
+				"H_L", "w_wet", "DOCr_out", "DONr_out", "lateral_DOCr", "lateral_DONr", "DOMr_dec_C");
 		if (command_line[0].stream_temp_flag == 1)
 			fprintf(outfile, " %s %s %s %s %s %s %s %s %s %s %s %s %s",
 				"T_mean", "T_lat", "T_up", "T_gw", "T_sub", "shade", "pai_rip",

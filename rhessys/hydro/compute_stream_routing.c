@@ -41,11 +41,18 @@
 double  compute_stream_routing(struct command_line_object *command_line,
 						 struct stream_network_object *stream_network,
 						 int  num_reaches,
-						 struct	date	current_date)
+						 struct	date	current_date,
+						 double T_air)   /* basin mean air temperature, C (-strbgc without -strtemp) */
 {
 	/*--------------------------------------------------------------*/
 	/*	Local function definition.				*/
 	/*--------------------------------------------------------------*/
+	void compute_stream_bgc(struct stream_network_object *, double, double, double, double, double, double,
+		double, double, struct stream_bgc_defaults *);
+	int stream_bgc_is_lake(int, struct stream_bgc_defaults *);
+	int bgc_here;
+	double flab;   /* share of the lateral DOC/DON load entering the labile pool (rest refractory) */
+	double T_bgc;
 	
     double nonlinear_kimetic_wave(
                         double ,
@@ -251,13 +258,37 @@ double  compute_stream_routing(struct command_line_object *command_line,
 			stream_network[i].heat_in = 0.0;
 		}
 
-		/* solutes, sediment and particles: conservative, outlet load = upstream + lateral load */
-		if (command_line[0].grow_flag > 0) {
+		/* solutes: in-stream processing with -strbgc (not in reaches listed as inside a lake), else
+		   conservative, outlet load = upstream + lateral load. The lateral DOC/DON load is split into the
+		   labile (DOC/DON) and refractory (DOCr/DONr) pools by stream_lat_DOM_labile_frac */
+		bgc_here = (command_line[0].stream_bgc_flag == 1)
+			&& !stream_bgc_is_lake(stream_network[i].reach_ID, command_line[0].stream_bgc);
+		flab = (command_line[0].stream_bgc != NULL) ? command_line[0].stream_bgc->lat_DOM_labile_frac : 1.0;
+		if (bgc_here && (command_line[0].grow_flag > 0)) {
+			/* water temperature for processing: -strtemp, else from air temperature */
+			if (command_line[0].stream_temp_flag == 1) T_bgc = stream_network[i].T_mean;
+			else {
+				T_bgc = T_air * 0.72 + 2.99;
+				if (T_bgc < 0.0) T_bgc = 0.0;
+			}
+			compute_stream_bgc(&(stream_network[i]),
+				stream_network[i].NO3_in + lateral_NO3, stream_network[i].NH4_in + lateral_NH4,
+				stream_network[i].DON_in + flab * lateral_DON, stream_network[i].DOC_in + flab * lateral_DOC,
+				stream_network[i].DONr_in + (1.0 - flab) * lateral_DON, stream_network[i].DOCr_in + (1.0 - flab) * lateral_DOC,
+				stream_network[i].Qout * 86400.0, T_bgc, command_line[0].stream_bgc);
+		}
+		else if (command_line[0].grow_flag > 0) {
 			stream_network[i].NO3_out = stream_network[i].NO3_in + lateral_NO3;
 			stream_network[i].NH4_out = stream_network[i].NH4_in + lateral_NH4;
-			stream_network[i].DON_out = stream_network[i].DON_in + lateral_DON;
-			stream_network[i].DOC_out = stream_network[i].DOC_in + lateral_DOC;
+			stream_network[i].DON_out = stream_network[i].DON_in + flab * lateral_DON;
+			stream_network[i].DOC_out = stream_network[i].DOC_in + flab * lateral_DOC;
+			stream_network[i].DONr_out = stream_network[i].DONr_in + (1.0 - flab) * lateral_DON;
+			stream_network[i].DOCr_out = stream_network[i].DOCr_in + (1.0 - flab) * lateral_DOC;
 		}
+		stream_network[i].lateral_DOCr = (1.0 - flab) * lateral_DOC;
+		stream_network[i].lateral_DONr = (1.0 - flab) * lateral_DON;
+		stream_network[i].DOCr_in = stream_network[i].DONr_in = 0.0;
+		/* sediment and particles: conservative */
 		stream_network[i].sediment_out = stream_network[i].sediment_in + lateral_sediment;
 		stream_network[i].POC_out = stream_network[i].POC_in + lateral_POC + lateral_POC_sed;
 		stream_network[i].PON_out = stream_network[i].PON_in + lateral_PON + lateral_PON_sed;
@@ -297,6 +328,8 @@ double  compute_stream_routing(struct command_line_object *command_line,
 						stream_network[k].NH4_in += stream_network[i].NH4_out / stream_network[i].num_downstream_neighbours;
 						stream_network[k].DON_in += stream_network[i].DON_out / stream_network[i].num_downstream_neighbours;
 						stream_network[k].DOC_in += stream_network[i].DOC_out / stream_network[i].num_downstream_neighbours;
+						stream_network[k].DONr_in += stream_network[i].DONr_out / stream_network[i].num_downstream_neighbours;
+						stream_network[k].DOCr_in += stream_network[i].DOCr_out / stream_network[i].num_downstream_neighbours;
 					}
 					stream_network[k].sediment_in += stream_network[i].sediment_out / stream_network[i].num_downstream_neighbours;
 					stream_network[k].POC_in += stream_network[i].POC_out / stream_network[i].num_downstream_neighbours;

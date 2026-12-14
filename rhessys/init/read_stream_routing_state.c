@@ -168,13 +168,26 @@ void	read_stream_routing_state(
 	/*--------------------------------------------------------------*/
 	/*	optional blocks after the routing block, one per basin and	*/
 	/*	in any order, for the stream options that are on:		*/
-	/*	stream_temperature_state (-strtemp). Blocks of options that	*/
+	/*	stream_hold_state (-strbgc), stream_temperature_state	*/
+	/*	(-strtemp). Blocks of options that				*/
 	/*	are off are read and ignored.					*/
 	/*--------------------------------------------------------------*/
 	{
 		int found_t = 0, nt;
 		double v[8];
 		while (fscanf(world_file, "%s", token) == 1) {
+			if (strcmp(token, "stream_hold_state") == 0) {
+				/* dissolved loads held in a dry reach (kg); no block = nothing held */
+				stream_list = read_block_header(world, world_file, token, &num_reaches);
+				if ((stream_list != NULL) && (stream_list->bgc_flag != 1)) stream_list = NULL;
+				for (i=0; i < num_reaches; i++) {
+					read_reach_record(world_file, "stream_hold_state", "reach_ID NO3 NH4 DON DOC DONr DOCr",
+						i, 6, &reach_ID, v);
+					if ((reach = find_reach(stream_list, reach_ID)) == NULL) continue;
+					reach->hold_NO3 = v[0]; reach->hold_NH4 = v[1]; reach->hold_DON = v[2];
+					reach->hold_DOC = v[3]; reach->hold_DONr = v[4]; reach->hold_DOCr = v[5];
+				}
+			}
 			if (strcmp(token, "stream_temperature_state") == 0) {
 				stream_list = read_block_header(world, world_file, token, &num_reaches);
 				if ((stream_list != NULL) && (stream_list->temp_flag != 1)) stream_list = NULL;

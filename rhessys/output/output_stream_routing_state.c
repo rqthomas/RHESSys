@@ -25,6 +25,7 @@
 /*								*/
 /*	then, per basin, the optional blocks of the stream options	*/
 /*	that are on (same header lines, one record per reach):	*/
+/*	stream_hold_state  reach_ID NO3 NH4 DON DOC DONr DOCr (-strbgc) */
 /*	stream_temperature_state  reach_ID T_mean T_gw_mem T_sub_mem (-strtemp) */
 /*																*/
 /*	Read back by read_stream_routing_state.						*/
@@ -65,6 +66,19 @@ void	output_stream_routing_state(
 				(reach->reservoir_ID != 0) ? reach->reservoir.initial_storage : 0.0,
 				reach->Qout,
 				reach->previous_Qin);
+		}
+	}
+	/* dissolved loads held in dry reaches (-strbgc only): reach_ID NO3 NH4 DON DOC DONr DOCr (kg) */
+	for (b=0; b < world[0].num_basin_files; b++) {
+		stream_list = &(world[0].basins[b][0].stream_list);
+		if ((stream_list->stream_network == NULL) || (stream_list->bgc_flag != 1)) continue;
+		fprintf(outfile, "\nstream_hold_state");
+		fprintf(outfile, "\n   %-30d %s", world[0].basins[b][0].ID, "basin_ID");
+		fprintf(outfile, "\n   %-30d %s", stream_list->num_reaches, "num_stream_reaches");
+		for (i=0; i < stream_list->num_reaches; i++) {
+			reach = &(stream_list->stream_network[i]);
+			fprintf(outfile, "\n   %d %.17g %.17g %.17g %.17g %.17g %.17g", reach->reach_ID,
+				reach->hold_NO3, reach->hold_NH4, reach->hold_DON, reach->hold_DOC, reach->hold_DONr, reach->hold_DOCr);
 		}
 	}
 	/* stream temperature (-strtemp only): reach_ID T_mean T_gw_mem T_sub_mem; the restart

@@ -52,6 +52,10 @@ void	output_stream_routing(
 	/*	= leaf litter (stream_litter_overhang) + eroded soil	*/
 	/*	organic matter (lateral_POC/PON_sed); lateral_POC/PON_labile	*/
 	/*	= the litr1 part of the leaf litter			*/
+	/*	With -strbgc: DOM_dec_C N_mineral stream_CO2		*/
+	/*	         stream_denitrif stream_nitrif (kg/day), H_L	*/
+	/*	         (m/day), w_wet (m), DOCr_out DONr_out		*/
+	/*	         lateral_DOCr lateral_DONr DOMr_dec_C (kg/day)	*/
 	/*	With -strtemp: T_mean T_lat T_up T_gw T_sub (C;		*/
 	/*	         -9999 = no flow), shade (0-1), pai_rip (m2/m2),	*/
 	/*	         H_sw H_lw H_evap H_sens (kJ/m2/day),		*/
@@ -92,6 +96,16 @@ void	output_stream_routing(
 		stream_network[0].lateral_POC, stream_network[0].lateral_PON,
 		stream_network[0].lateral_POC_labile, stream_network[0].lateral_PON_labile,
 		stream_network[0].lateral_POC_sed, stream_network[0].lateral_PON_sed);
+	/* in-stream processing (-strbgc): fluxes kg/day, H_L m/day, w_wet m;
+	   DOC_out/DON_out above are the labile pool, DOCr_out/DONr_out the refractory pool */
+	if (command_line[0].stream_bgc_flag == 1)
+		fprintf(outfile, " %e %e %e %e %e %e %f %e %e %e %e %e",
+			stream_network[0].DOM_dec_C, stream_network[0].N_mineral,
+			stream_network[0].stream_CO2, stream_network[0].stream_denitrif, stream_network[0].stream_nitrif,
+			stream_network[0].H_L, stream_network[0].w_wet,
+			stream_network[0].DOCr_out, stream_network[0].DONr_out,
+			stream_network[0].lateral_DOCr, stream_network[0].lateral_DONr,
+			stream_network[0].DOMr_dec_C);
 	/* stream temperature (-strtemp): C, 0-1, m2/m2, kJ/m2/day, m3/day */
 	if (command_line[0].stream_temp_flag == 1)
 		fprintf(outfile, " %f %f %f %f %f %f %f %f %f %f %f %e %e",

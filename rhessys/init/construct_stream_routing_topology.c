@@ -152,6 +152,14 @@ struct stream_list_object construct_stream_routing_topology(
 		stream_network_ini[i].lateral_POC_labile = stream_network_ini[i].lateral_PON_labile = 0.0;
 		stream_network_ini[i].CPOC_in = stream_network_ini[i].CPON_in = 0.0;
 		stream_network_ini[i].CPOC_out = stream_network_ini[i].CPON_out = 0.0;
+		stream_network_ini[i].DOCr_in = stream_network_ini[i].DONr_in = 0.0;
+		stream_network_ini[i].DOCr_out = stream_network_ini[i].DONr_out = 0.0;
+		stream_network_ini[i].lateral_DOCr = stream_network_ini[i].lateral_DONr = 0.0;
+		stream_network_ini[i].hold_NO3 = stream_network_ini[i].hold_NH4 = stream_network_ini[i].hold_DON = 0.0;
+		stream_network_ini[i].hold_DOC = stream_network_ini[i].hold_DONr = stream_network_ini[i].hold_DOCr = 0.0;
+		stream_network_ini[i].H_L = 0.0; stream_network_ini[i].w_wet = stream_network_ini[i].bottom_width;
+		stream_network_ini[i].DOM_dec_C = stream_network_ini[i].DOMr_dec_C = stream_network_ini[i].N_mineral = 0.0;
+		stream_network_ini[i].stream_CO2 = stream_network_ini[i].stream_denitrif = stream_network_ini[i].stream_nitrif = 0.0;
 		/* stream temperature (-strtemp): cold start, overwritten from the state file */
 		{
 			struct stream_temp_defaults *tp = command_line[0].stream_temp;
@@ -343,6 +351,7 @@ struct stream_list_object construct_stream_routing_topology(
 
         stream_list.stream_network = stream_network;
         stream_list.temp_flag = command_line[0].stream_temp_flag;
+        stream_list.bgc_flag = command_line[0].stream_bgc_flag;
         return(stream_list);
 		
 	} /*end construct_stream_routing_topology.c*/	
