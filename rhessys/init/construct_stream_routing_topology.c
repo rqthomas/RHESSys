@@ -160,6 +160,24 @@ struct stream_list_object construct_stream_routing_topology(
 		stream_network_ini[i].H_L = 0.0; stream_network_ini[i].w_wet = stream_network_ini[i].bottom_width;
 		stream_network_ini[i].DOM_dec_C = stream_network_ini[i].DOMr_dec_C = stream_network_ini[i].N_mineral = 0.0;
 		stream_network_ini[i].stream_CO2 = stream_network_ini[i].stream_denitrif = stream_network_ini[i].stream_nitrif = 0.0;
+		stream_network_ini[i].benthic_POC = stream_network_ini[i].benthic_PON = 0.0;
+		stream_network_ini[i].benthic_FPOC = stream_network_ini[i].benthic_FPON = 0.0;
+		stream_network_ini[i].benthic_sed = 0.0;
+		stream_network_ini[i].benthic_SPOC = stream_network_ini[i].benthic_SPON = 0.0;
+		stream_network_ini[i].POC_deposit = stream_network_ini[i].POC_entrain = 0.0;
+		stream_network_ini[i].sed_deposit = stream_network_ini[i].sed_entrain = 0.0;
+		stream_network_ini[i].Frag_C = stream_network_ini[i].Frag_N = 0.0;
+		stream_network_ini[i].FPOM_prod_C = stream_network_ini[i].Bed_resp_C = 0.0;
+		/* bankfull discharge (m3/day): Manning on the trapezoid of the stream table */
+		{
+			double tw = stream_network_ini[i].top_width, bw = stream_network_ini[i].bottom_width;
+			double hh = stream_network_ini[i].max_height, n = stream_network_ini[i].manning;
+			double sl = (stream_network_ini[i].stream_slope > 0.0) ? stream_network_ini[i].stream_slope : 0.01;
+			double A = 0.5 * (tw + bw) * hh;
+			double P = bw + 2.0 * sqrt(hh * hh + 0.25 * (tw - bw) * (tw - bw));
+			stream_network_ini[i].Q_bf = ((A > 0.0) && (P > 0.0) && (n > 0.0))
+				? A * pow(A / P, 2.0 / 3.0) * sqrt(sl) / n * 86400.0 : 0.0;
+		}
 		/* stream temperature (-strtemp): cold start, overwritten from the state file */
 		{
 			struct stream_temp_defaults *tp = command_line[0].stream_temp;

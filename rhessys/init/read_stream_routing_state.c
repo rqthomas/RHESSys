@@ -168,14 +168,29 @@ void	read_stream_routing_state(
 	/*--------------------------------------------------------------*/
 	/*	optional blocks after the routing block, one per basin and	*/
 	/*	in any order, for the stream options that are on:		*/
-	/*	stream_hold_state (-strbgc), stream_temperature_state	*/
+	/*	stream_benthic_state and stream_hold_state (-strbgc),	*/
+	/*	stream_temperature_state				*/
 	/*	(-strtemp). Blocks of options that				*/
 	/*	are off are read and ignored.					*/
 	/*--------------------------------------------------------------*/
 	{
-		int found_t = 0, nt;
+		int found_t = 0, found_b = 0, nt;
 		double v[8];
 		while (fscanf(world_file, "%s", token) == 1) {
+			if (strcmp(token, "stream_benthic_state") == 0) {
+				/* streambed stores (kg): leaves POC/PON, sediment, FPOM C/N, sediment-bound soil OM C/N */
+				stream_list = read_block_header(world, world_file, token, &num_reaches);
+				if ((stream_list != NULL) && (stream_list->bgc_flag != 1)) stream_list = NULL;
+				for (i=0; i < num_reaches; i++) {
+					read_reach_record(world_file, "stream_benthic_state", "reach_ID POC PON sed FPOC FPON SPOC SPON",
+						i, 7, &reach_ID, v);
+					if ((reach = find_reach(stream_list, reach_ID)) == NULL) continue;
+					reach->benthic_POC = v[0]; reach->benthic_PON = v[1]; reach->benthic_sed = v[2];
+					reach->benthic_FPOC = v[3]; reach->benthic_FPON = v[4];
+					reach->benthic_SPOC = v[5]; reach->benthic_SPON = v[6];
+				}
+				if (stream_list != NULL) found_b++;
+			}
 			if (strcmp(token, "stream_hold_state") == 0) {
 				/* dissolved loads held in a dry reach (kg); no block = nothing held */
 				stream_list = read_block_header(world, world_file, token, &num_reaches);
@@ -207,6 +222,10 @@ void	read_stream_routing_state(
 				}
 			}
 		}
+		for (b=0; b < world[0].num_basin_files; b++)
+			if ((world[0].basins[b][0].stream_list.bgc_flag == 1) && (found_b == 0))
+				fprintf(stderr, "WARNING: no stream_benthic_state in worldfile; streambed stores start empty\n");
+		if (found_b > 0) printf("\nStreambed (benthic) stores restored for %d basin(s)\n", found_b);
 		for (b=0; b < world[0].num_basin_files; b++)
 			if ((world[0].basins[b][0].stream_list.temp_flag == 1) && (found_t == 0))
 				fprintf(stderr, "WARNING: no stream_temperature_state in worldfile; stream temperatures start at stream_T_init\n");

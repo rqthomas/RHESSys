@@ -48,7 +48,7 @@ double  compute_stream_routing(struct command_line_object *command_line,
 	/*	Local function definition.				*/
 	/*--------------------------------------------------------------*/
 	void compute_stream_bgc(struct stream_network_object *, double, double, double, double, double, double,
-		double, double, struct stream_bgc_defaults *);
+		double, double, double, double, double, double, double, double, double, double, double, struct stream_bgc_defaults *);
 	int stream_bgc_is_lake(int, struct stream_bgc_defaults *);
 	int bgc_here;
 	double flab;   /* share of the lateral DOC/DON load entering the labile pool (rest refractory) */
@@ -275,6 +275,12 @@ double  compute_stream_routing(struct command_line_object *command_line,
 				stream_network[i].NO3_in + lateral_NO3, stream_network[i].NH4_in + lateral_NH4,
 				stream_network[i].DON_in + flab * lateral_DON, stream_network[i].DOC_in + flab * lateral_DOC,
 				stream_network[i].DONr_in + (1.0 - flab) * lateral_DON, stream_network[i].DOCr_in + (1.0 - flab) * lateral_DOC,
+				stream_network[i].CPOC_in, stream_network[i].CPON_in,
+				stream_network[i].POC_in - stream_network[i].CPOC_in - stream_network[i].SPOC_in,   /* fine: upstream FPOM */
+				stream_network[i].PON_in - stream_network[i].CPON_in - stream_network[i].SPON_in,
+				stream_network[i].SPOC_in + lateral_POC_sed, stream_network[i].SPON_in + lateral_PON_sed,  /* soil OM */
+				stream_network[i].sediment_in + lateral_sediment,
+				lateral_POC, lateral_PON,                                                          /* leaf litter */
 				stream_network[i].Qout * 86400.0, T_bgc, command_line[0].stream_bgc);
 		}
 		else if (command_line[0].grow_flag > 0) {
@@ -288,14 +294,16 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		stream_network[i].lateral_DOCr = (1.0 - flab) * lateral_DOC;
 		stream_network[i].lateral_DONr = (1.0 - flab) * lateral_DON;
 		stream_network[i].DOCr_in = stream_network[i].DONr_in = 0.0;
-		/* sediment and particles: conservative */
-		stream_network[i].sediment_out = stream_network[i].sediment_in + lateral_sediment;
-		stream_network[i].POC_out = stream_network[i].POC_in + lateral_POC + lateral_POC_sed;
-		stream_network[i].PON_out = stream_network[i].PON_in + lateral_PON + lateral_PON_sed;
-		stream_network[i].CPOC_out = stream_network[i].CPOC_in + lateral_POC;   /* leaf litter is coarse */
-		stream_network[i].CPON_out = stream_network[i].CPON_in + lateral_PON;
-		stream_network[i].SPOC_out = stream_network[i].SPOC_in + lateral_POC_sed;
-		stream_network[i].SPON_out = stream_network[i].SPON_in + lateral_PON_sed;
+		/* sediment and particles: through the streambed with -strbgc (set by compute_stream_bgc), else conservative */
+		if (!bgc_here || (command_line[0].grow_flag <= 0)) {
+			stream_network[i].sediment_out = stream_network[i].sediment_in + lateral_sediment;
+			stream_network[i].POC_out = stream_network[i].POC_in + lateral_POC + lateral_POC_sed;
+			stream_network[i].PON_out = stream_network[i].PON_in + lateral_PON + lateral_PON_sed;
+			stream_network[i].CPOC_out = stream_network[i].CPOC_in + lateral_POC;   /* leaf litter is coarse */
+			stream_network[i].CPON_out = stream_network[i].CPON_in + lateral_PON;
+			stream_network[i].SPOC_out = stream_network[i].SPOC_in + lateral_POC_sed;
+			stream_network[i].SPON_out = stream_network[i].SPON_in + lateral_PON_sed;
+		}
 		stream_network[i].lateral_NO3 = lateral_NO3;
 		stream_network[i].lateral_NH4 = lateral_NH4;
 		stream_network[i].lateral_DON = lateral_DON;

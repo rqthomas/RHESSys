@@ -3,9 +3,9 @@
 /*	construct_stream_bgc_defaults				*/
 /*								*/
 /*	Reads the parameter file given with -strbgc <file> for	*/
-/*	in-stream processing (compute_stream_bgc.c). Same	*/
-/*	key/value format as the other def files; missing keys	*/
-/*	take the defaults below.				*/
+/*	in-stream processing (compute_stream_bgc.c).		*/
+/*	Same key/value format as the other def files; missing	*/
+/*	keys take the defaults below.				*/
 /*								*/
 /*--------------------------------------------------------------*/
 #include <stdio.h>
@@ -28,15 +28,30 @@ struct stream_bgc_defaults *construct_stream_bgc_defaults(char *filename)
 
 	/* uptake-velocity model of Wollheim et al. (2006, 2008); see compute_stream_bgc.c */
 	p->Q10      = getDoubleParam(&paramCnt, &paramPtr, "stream_Q10", "%lf", 2.0, 1);         /* fT = Q10^((T-20)/10); Wollheim et al. 2008 */
+	/* particle spiraling, two classes (Webster et al. 1999, Table 8, typical 2nd-order Coweeta stream):
+	   leaves k 0.0098/d, k' 0.674/d, V_dep 2.56 cm/s; FPOM k 0.00104/d, k' 1.28/d, V_dep 0.116 cm/s.
+	   Leaf breakdown split: 15% leaching (Petersen & Cummins 1974, in Anderson & Sedell 1979), 25% microbial
+	   respiration (Suberkropp et al. 2010, Coweeta reference stream), rest FPOM */
+	p->v_dep    = getDoubleParam(&paramCnt, &paramPtr, "stream_v_dep", "%lf", 2211.8, 1);    /* m/day, leaf (coarse) deposition */
+	p->v_dep_fpom = getDoubleParam(&paramCnt, &paramPtr, "stream_v_dep_fpom", "%lf", 100.2, 1); /* m/day, FPOM deposition */
+	p->e_fpom   = getDoubleParam(&paramCnt, &paramPtr, "stream_e_fpom", "%lf", 1.28, 1);     /* 1/day, FPOM transport rate */
+	p->k_fpom   = getDoubleParam(&paramCnt, &paramPtr, "stream_k_fpom", "%lf", 0.00104, 1);  /* 1/day at 20 C, FPOM breakdown */
+	p->frag_f_dom = getDoubleParam(&paramCnt, &paramPtr, "stream_frag_f_dom", "%lf", 0.15, 1);   /* (DIM) */
+	p->frag_f_resp = getDoubleParam(&paramCnt, &paramPtr, "stream_frag_f_resp", "%lf", 0.25, 1); /* (DIM) */
+	p->v_sed    = getDoubleParam(&paramCnt, &paramPtr, "stream_v_sed", "%lf", 0.0, 1);       /* m/day, suspended sediment settling; 0 = pass-through */
+	p->k_frag   = getDoubleParam(&paramCnt, &paramPtr, "stream_k_frag", "%lf", 0.0098, 1);     /* 1/day at 20 C, leaf breakdown (Webster & Benfield 1986) */
+	p->e_max    = getDoubleParam(&paramCnt, &paramPtr, "stream_e_max", "%lf", 0.674, 1);       /* 1/day at bankfull */
+	p->export_p = getDoubleParam(&paramCnt, &paramPtr, "stream_export_p", "%lf", 0.0, 1);    /* (DIM) */
 	{
 		double vf_DOM = getDoubleParam(&paramCnt, &paramPtr, "stream_vf_DOM", "%lf", 0.1, 1); /* m/day, default for both below */
 		p->vf_DOC = getDoubleParam(&paramCnt, &paramPtr, "stream_vf_DOC", "%lf", vf_DOM, 1);  /* m/day, labile DOC */
 		p->vf_DON = getDoubleParam(&paramCnt, &paramPtr, "stream_vf_DON", "%lf", vf_DOM, 1);  /* m/day, labile DON */
 	}
 	p->vf_denit = getDoubleParam(&paramCnt, &paramPtr, "stream_vf_denit", "%lf", 0.1, 1);    /* m/day; LINX II (Mulholland et al. 2008) */
+	p->frag_wetted = getIntParam(&paramCnt, &paramPtr, "stream_frag_wetted", "%d", 0, 1);      /* 1 = breakdown x wetted bed share (Q/Q_bf)^hg_width_b */
 	p->vf_nit   = getDoubleParam(&paramCnt, &paramPtr, "stream_vf_nit", "%lf", 0.5, 1);      /* m/day, NH4 -> NO3; LINX I (Peterson et al. 2001) */
-	/* two DOM pools: labile = lat_DOM_labile_frac of the lateral load (vf_DOC, vf_DON), refractory = the
-	   rest of the lateral load (vf_DOMr). Defaults (1, 0) = one pool. */
+	/* two DOM pools: labile = bed leachate + lat_DOM_labile_frac of the lateral load (vf_DOC, vf_DON),
+	   refractory = the rest of the lateral load (vf_DOMr). Defaults (1, 0) = one pool. */
 	p->vf_DOMr  = getDoubleParam(&paramCnt, &paramPtr, "stream_vf_DOMr", "%lf", 0.0, 1);     /* m/day */
 	p->lat_DOM_labile_frac = getDoubleParam(&paramCnt, &paramPtr, "stream_lat_DOM_labile_frac", "%lf", 1.0, 1); /* (DIM) */
 	if ((p->lat_DOM_labile_frac < 0.0) || (p->lat_DOM_labile_frac > 1.0)) {
@@ -76,9 +91,13 @@ struct stream_bgc_defaults *construct_stream_bgc_defaults(char *filename)
 		}
 	}
 
-	if ((p->Q10 <= 0.0) || (p->vf_nit < 0.0) || (p->vf_DOC < 0.0) || (p->vf_DON < 0.0)
-	    || (p->vf_DOMr < 0.0) || (p->vf_denit < 0.0)) {
-		fprintf(stderr, "FATAL ERROR: in %s stream_Q10 must be > 0 and the stream_vf_* >= 0\n", filename);
+	if ((p->Q10 <= 0.0) || (p->frag_wetted < 0) || (p->frag_wetted > 1) || (p->vf_nit < 0.0) || (p->vf_DOC < 0.0) || (p->vf_DON < 0.0)
+	    || (p->vf_DOMr < 0.0) || (p->vf_denit < 0.0) || (p->v_dep < 0.0) || (p->v_sed < 0.0)
+	    || (p->v_dep_fpom < 0.0) || (p->e_fpom < 0.0) || (p->k_fpom < 0.0) || (p->frag_f_dom < 0.0) || (p->frag_f_resp < 0.0)
+	    || (p->frag_f_dom + p->frag_f_resp > 1.0)) {
+		fprintf(stderr, "FATAL ERROR: in %s stream_Q10 must be > 0, the stream_vf_*, stream_v_*, stream_e_fpom, "
+			"stream_k_fpom and stream_frag_f_* >= 0 with stream_frag_f_dom + stream_frag_f_resp <= 1, and "
+			"stream_frag_wetted 0 or 1\n", filename);
 		exit(EXIT_FAILURE);
 	}
 	if (paramPtr != NULL) free(paramPtr);

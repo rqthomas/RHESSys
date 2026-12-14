@@ -543,11 +543,21 @@ double DOCr_out, DONr_out;                 /* kg/day - refractory load leaving t
 double lateral_DOCr, lateral_DONr;         /* kg/day - refractory part of lateral_DOC / lateral_DON */
 double hold_NO3, hold_NH4, hold_DON, hold_DOC, hold_DONr, hold_DOCr; /* kg - dissolved loads held in a dry reach (Q <= 0) until flow returns (state) */
 double H_L;                               /* m/day - hydraulic load Q / A_bed */
+double Q_bf;                              /* m3/day - bankfull discharge from the reach geometry (Manning) */
+/* streambed (-strbgc; the particle classes of Webster et al. 1999), the only carried bgc state besides hold_* */
+double benthic_POC, benthic_PON;          /* kg - streambed leaves (coarse POC/PON) (state) */
+double benthic_FPOC, benthic_FPON;        /* kg - streambed fine particulate organic matter, FPOM (state) */
+double benthic_sed;                       /* kg - settled sediment (state) */
+double benthic_SPOC, benthic_SPON;        /* kg - sediment-bound (eroded) soil organic matter on the bed (state) */
+double POC_deposit, POC_entrain;          /* kg C/day - leaves + FPOM settled to / entrained from the bed */
+double sed_deposit, sed_entrain;          /* kg/day - sediment settled to / entrained from the bed */
+double Frag_C, Frag_N;                    /* kg/day - leaf breakdown */
+double FPOM_prod_C, Bed_resp_C;           /* kg C/day - leaf breakdown to FPOM; bed respiration (leaves + FPOM) */
 double w_wet;                             /* m - bed width used for in-stream processing (hydraulic geometry or bottom_width) */
 double DOM_dec_C;                         /* kg C/day - DOC + DOCr mineralized */
 double DOMr_dec_C;                        /* kg C/day - refractory DOC mineralized (included in DOM_dec_C) */
-double N_mineral;                         /* kg N/day - DON + DONr mineralized to NH4 */
-double stream_CO2;                        /* kg C/day - respired */
+double N_mineral;                         /* kg N/day - DON, DONr and bed FPOM N mineralized to NH4 */
+double stream_CO2;                        /* kg C/day - respired: DOM mineralized + bed respiration */
 double stream_denitrif;                   /* kg N/day - denitrified */
 double stream_nitrif;                     /* kg N/day - NH4 nitrified to NO3 */
 /* stream temperature (-strtemp; compute_stream_temperature.c) */
@@ -578,8 +588,18 @@ struct stream_list_object
 struct stream_bgc_defaults
         {
         double Q10;        /* temperature factor fT = Q10^((T-20)/10) (Wollheim et al. 2008: 2) */
+        double v_dep;      /* m/day - deposition velocity of suspended coarse POC/PON (leaves) */
+        double v_sed;      /* m/day - settling velocity of suspended sediment and its soil OM (0 = pass-through) */
+        double frag_f_dom, frag_f_resp; /* (DIM) - shares of leaf breakdown leached to DOC/DON and respired; rest -> FPOM */
+        double k_fpom;     /* 1/day at 20 C - FPOM breakdown (respired) */
+        double e_fpom;     /* 1/day - FPOM (and sediment) transport rate k' */
+        double v_dep_fpom; /* m/day - FPOM deposition velocity */
+        double k_frag;     /* 1/day at 20 C - leaf breakdown on the streambed */
+        double e_max;      /* 1/day - leaf transport rate k' at bankfull */
+        double export_p;   /* (DIM) - transport rate exponent on Q/Q_bf (0 = constant) */
         double vf_DOC, vf_DON; /* m/day - labile DOC / DON mineralization uptake velocities */
         double vf_denit;   /* m/day - denitrification uptake velocity */
+        int frag_wetted;   /* 1 = leaf breakdown x wetted bed share w(Q)/w(Q_bf) = (Q/Q_bf)^hg_width_b; 0 = off */
         double vf_nit;     /* m/day - nitrification uptake velocity, NH4 -> NO3 */
         double vf_DOMr;    /* m/day - refractory DOM mineralization uptake velocity (default 0) */
         double lat_DOM_labile_frac; /* (DIM) - share of lateral DOC/DON entering the labile pool; rest refractory (default 1 = one pool) */
