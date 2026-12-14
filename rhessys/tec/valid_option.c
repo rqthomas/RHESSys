@@ -63,7 +63,7 @@ int	 valid_option( char *command_line){
 		(strcmp(command_line,"-demog_restart") == 0) ||
 		(strcmp(command_line,"-demog_mgmt") == 0) ||
 		(strcmp(command_line,"-demog_wetcanopy") == 0) ||
-		(strcmp(command_line,"-demog_rootcap") == 0) ||
+		(strcmp(command_line,"-demog_legacy_roots") == 0) ||
 		(strcmp(command_line,"-demog_nprod") == 0) ||
 		(strcmp(command_line,"-demog_litter_direct") == 0) ||
 		(strcmp(command_line,"-strbgc")  == 0) ||

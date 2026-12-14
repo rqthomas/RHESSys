@@ -2528,10 +2528,9 @@ struct  command_line_object
         double          demog_disperse_cell;              /* m per flow-table coordinate unit (DEM cell size) */
         int             demog_dayl;                       /* 1 = FATES day-length factor on vcmax/jmax, (dayl/dayl_max)^2 as CLM (settings daylength_factor) */
         int             demog_trs;                        /* 1 = FATES Tree Recruitment Scheme with seedling dynamics (settings regeneration_model trs) */
-        int             demog_rootdyn;                    /* 1 = host root depth from FATES root C with the legacy Arora & Boer equation (-demog_rootdyn) */
         int             demog_nlegacy;                    /* 1 = legacy-like FATES plant N claim: growth need + store refill, no root capacity (-demog_nlegacy) */
         int             demog_nprod;                      /* 1 = FATES growth N need at the N:C of the latest daily allocation, C store at 0 (-demog_nprod) */
-        int             demog_rootcap;                    /* 1 = FATES roots only in the soil layers of the RHESSys root zone (-demog_rootcap; cap the root zone with epc.max_root_depth) */
+        int             demog_legacy_roots;               /* 1 = FATES roots as legacy roots (-demog_legacy_roots, mode 3): root depth from FATES root C with the legacy Arora & Boer equation (cap epc.max_root_depth), FATES water uptake only above that depth */
         int             demog_wetcanopy;                  /* 1 = FATES transpiration also excludes the wet-canopy drying time, as the legacy canopy does (-demog_wetcanopy) */
         int             demog_litter_direct;              /* 1 = FATES fine litter into RHESSys litter pools on the day it falls, legacy filing rules (-demog_litter_direct) */
         int             stream_temp_flag;      /* -strtemp <file>: stream temperature */

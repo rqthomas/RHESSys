@@ -97,8 +97,8 @@ static int		litter_direct = 0;
    fragments it at the legacy kfrag. A patch with no tree stratum files it as litter (file_litter). */
 static int		cwd_host = 0;
 static double		tot_cwdhost_c = 0.0;
-static int		host_rootcap = 0;	/* -demog_rootcap: FATES roots only in the RHESSys root zone */
-static int		host_rootdyn = 0;	/* -demog_rootdyn: root depth from FATES root C (legacy equation) */
+static int		host_rootcap = 0;	/* -demog_legacy_roots: FATES roots only in the RHESSys root zone */
+static int		host_rootdyn = 0;	/* -demog_legacy_roots: root depth from FATES root C (legacy equation) */
 static long		ld_nfall = 0, ld_nall = 0;	/* site-days whose labile N fell back to C-proportional */
 static double		ld_c3 = 0.0, ld_c = 0.0;	/* C into shielded cellulose / all C filed (x area) */
 static double		ld_cerr = 0.0, ld_nerr = 0.0;	/* max |filed - FATES litter flux| per site-day (g/m2/day) */
@@ -245,7 +245,7 @@ static void apply_structure(struct patch_object *patch, struct veg_out *o)
 	}
 	sort_patch_layers(patch, &rec);
 	/*------------------------------------------------------------------*/
-	/* -demog_rootdyn (2026-12-10, user: "Copy legacy exactly"): each    */
+	/* -demog_legacy_roots (2026-12-10, user: "Copy legacy exactly"): each    */
 	/* vegetated stratum's root depth from legacy update_rooting_depth     */
 	/* (Arora & Boer eqn 11) with the FATES site root C (kgC/m2: fine root */
 	/* + belowground sapwood and structure of all cohorts) in place of     */
@@ -255,7 +255,7 @@ static void apply_structure(struct patch_object *patch, struct veg_out *o)
 	/* - 0.0001, floored at 0; not updated when rootc <= 0, as legacy.     */
 	/* patch_daily_I / _F take the patch depth as the strata maximum and   */
 	/* move rz <-> unsat water as roots grow or die back (legacy code); the */
-	/* N access fraction and -demog_rootcap follow.                        */
+	/* N access fraction and -demog_legacy_roots follow.                        */
 	/*------------------------------------------------------------------*/
 	if (host_rootdyn && (o[0].rootc_m2 > ZERO)) {
 		double d;
@@ -686,7 +686,7 @@ static void soil_bc(struct patch_object *patch, int site, struct veg_bc *bc,
 	soil_adaptor_profile(&par, &st, n, zi, out);
 	bc[0].nlevsoil = n;
 	bc[0].max_rooting_depth_index = n;	/* soil_depth is the bedrock */
-	if (host_rootcap) {	/* -demog_rootcap: only the layers above the RHESSys root zone depth */
+	if (host_rootcap) {	/* -demog_legacy_roots: only the layers above the RHESSys root zone depth */
 		int nr = 0;
 		for (j = 1; j <= n; j++)
 			if (zi[j] <= patch[0].rootzone.depth + 1.0e-3) nr = j;
@@ -1252,12 +1252,10 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 			fprintf(stderr, "FATES host: day-length factor on photosynthetic capacity (settings daylength_factor)\n");
 		if (command_line[0].demog_wetcanopy)
 			fprintf(stderr, "FATES host: transpiration excludes the wet-canopy drying time (-demog_wetcanopy)\n");
-		host_rootcap = command_line[0].demog_rootcap;
-		host_rootdyn = command_line[0].demog_rootdyn;
-		if (host_rootdyn)
-			fprintf(stderr, "FATES host: root depth from FATES site root C with the legacy update_rooting_depth equation (-demog_rootdyn)\n");
-		if (host_rootcap)
-			fprintf(stderr, "FATES host: FATES roots limited to the RHESSys root zone (-demog_rootcap)\n");
+		host_rootcap = host_rootdyn = command_line[0].demog_legacy_roots;
+		if (command_line[0].demog_legacy_roots)
+			fprintf(stderr, "FATES host: legacy roots: root depth from FATES site root C with the legacy update_rooting_depth "
+				"equation (cap epc.max_root_depth), FATES water uptake only above it (-demog_legacy_roots)\n");
 		veg_set_min_n(&command_line[0].demog_min_n);
 		if (command_line[0].demog_min_n > 0.0)
 			fprintf(stderr, "FATES host: cohorts below %.3g stems/ha terminated (settings min_n)\n", command_line[0].demog_min_n);

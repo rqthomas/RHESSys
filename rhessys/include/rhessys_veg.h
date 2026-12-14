@@ -167,7 +167,7 @@ struct veg_out {
 	/* (gN/m2/day) symbiotic N fixation by FATES cohorts today (fates_cnp_nfix1 > 0): an N input
 	   to FATES that is not taken from RHESSys soil mineral N */
 	double	n_fix;
-	/* -demog_rootdyn: site root C (fine root + belowground sapwood and structure of all
+	/* -demog_legacy_roots: site root C (fine root + belowground sapwood and structure of all
 	   cohorts, kgC/m2), the FATES counterpart of legacy frootc + live_crootc + dead_crootc */
 	double	rootc_m2;
 };

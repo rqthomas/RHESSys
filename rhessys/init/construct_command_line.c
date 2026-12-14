@@ -87,10 +87,9 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].demog_restart = 0;
 	command_line[0].fates_mgmtfile[0] = '\0';
 	command_line[0].demog_wetcanopy = 0;
-	command_line[0].demog_rootcap = 0;
+	command_line[0].demog_legacy_roots = 0;
 	command_line[0].demog_nprod = 0;
 	command_line[0].demog_nlegacy = 0;
-	command_line[0].demog_rootdyn = 0;
 	command_line[0].demog_trs = 0;
 	command_line[0].demog_dayl = 0;
 	command_line[0].demog_disperse = 0;
@@ -843,9 +842,11 @@ printf("%s ",command_line[0].WUI_filename);
 				command_line[0].demog_litter_direct = 1;
 				i++;
 			}
-			else if ( strcmp(main_argv[i],"-demog_rootdyn") == 0 ){
-				/* 2026-12-10 (user): host root depth from FATES root C, legacy equation */
-				command_line[0].demog_rootdyn = 1;
+			else if ( strcmp(main_argv[i],"-demog_legacy_roots") == 0 ){
+				/* FATES roots as legacy RHESSys roots (mode 3): (a) root depth of each vegetated stratum from
+				   FATES site root C with the legacy update_rooting_depth equation, capped at epc.max_root_depth;
+				   (b) FATES water uptake and water stress only from the soil layers above that root-zone depth */
+				command_line[0].demog_legacy_roots = 1;
 				i++;
 			}
 			else if ( strcmp(main_argv[i],"-demog_nlegacy") == 0 ){
@@ -858,13 +859,6 @@ printf("%s ",command_line[0].WUI_filename);
 				/* FATES growth N need at the N:C of what is being built (latest daily allocation per organ,
 				   C store counted at N:C 0) instead of the standing-biomass N:C (2026-11-14) */
 				command_line[0].demog_nprod = 1;
-				i++;
-			}
-			else if ( strcmp(main_argv[i],"-demog_rootcap") == 0 ){
-				/* FATES rooting limited to the RHESSys root zone (bc max_rooting_depth_index = the
-				   adaptor layers above patch rootzone.depth); cap that depth per vegetation type with
-				   the veg def epc.max_root_depth (2026-11-14, ridge root-cap test) */
-				command_line[0].demog_rootcap = 1;
 				i++;
 			}
 			else if ( strcmp(main_argv[i],"-demog_wetcanopy") == 0 ){
@@ -1533,6 +1527,10 @@ printf("%s ",command_line[0].WUI_filename);
 
 	if ((command_line[0].fates_mgmtfile[0] != '\0') && (command_line[0].demog_flag != 3)) {
 		fprintf(stderr, "FATAL ERROR: -demog_mgmt needs -demog <params> 3\n");
+		exit(EXIT_FAILURE);
+	}
+	if (command_line[0].demog_legacy_roots && (command_line[0].demog_flag != 3)) {
+		fprintf(stderr, "FATAL ERROR: -demog_legacy_roots needs -demog <params> 3\n");
 		exit(EXIT_FAILURE);
 	}
 	if (command_line[0].demog_litter_direct && (command_line[0].demog_flag != 3)) {

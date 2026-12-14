@@ -123,7 +123,7 @@ module rhessys_fates
       real(c_double) :: fire_c, fire_n, harvest_c, harvest_n
       real(c_double) :: mb_n_other, mb_n_resize
       real(c_double) :: n_fix
-      ! -demog_rootdyn: site root C (fine root + belowground sapwood and structure of all cohorts,
+      ! -demog_legacy_roots: site root C (fine root + belowground sapwood and structure of all cohorts,
       ! kgC/m2), the FATES counterpart of legacy frootc + live_crootc + dead_crootc
       real(c_double) :: rootc_m2
    end type veg_out_t
