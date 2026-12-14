@@ -77,7 +77,7 @@ module rhessys_fates_mgmt
    implicit none
    private
 
-   public :: mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_is_on, mgmt_summary, mgmt_slash, mgmt_rsv
+   public :: mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_is_on, mgmt_summary, mgmt_slash, mgmt_rsv, mgmt_rxfire
 
    integer, parameter :: op_harvest = 1, op_thin_prop = 2, op_thin_low = 3, &
                          op_understory = 4, op_plant = 5, op_thin_prob = 6, op_thin_row = 7, &
@@ -161,6 +161,8 @@ module rhessys_fates_mgmt
    ! taken from the burned patch's fine-root litter and the part not covered by it (kgC/m2)
    real(r8), allocatable, save :: rx_kill(:,:)
    real(r8), allocatable, save :: rx_rootc(:,:)        ! fire-killed fine-root + storage C per PFT (kg per site)
+   ! today's rx_fire per site for the host (-demog_litter_direct burns the host pools): burned fraction, fine-fuel share
+   real(r8), allocatable, save :: rx_host(:,:)
    integer,  allocatable, save :: rx_ev(:)
    integer,  save :: n_rx_events = 0
    real(r8), save :: tot_rx_killed = 0.0_r8, tot_rs_stems = 0.0_r8, tot_rs_c = 0.0_r8, tot_rs_short = 0.0_r8
@@ -222,6 +224,7 @@ subroutine mgmt_init(file, nsites, pid, zid, hid, log_unit, diagfile)
             d_plant_n(nsites), d_plant_c(nsites), d_plant_stems(nsites))
    allocate(rx_kill(maxpft_mg, nsites), rx_ev(nsites), rx_rootc(maxpft_mg, nsites))
    rx_kill = 0.0_r8; rx_ev = 0; rx_rootc = 0.0_r8
+   allocate(rx_host(2, nsites)); rx_host = 0.0_r8
    allocate(rk_n(maxpft_mg, rk_nbin, nsites), rk_c(maxpft_mg, rk_nbin, nsites), rk_d(maxpft_mg, rk_nbin, nsites))
    rk_n = 0.0_r8; rk_c = 0.0_r8; rk_d = 0.0_r8
    allocate(rx_bgc(maxpft_mg, nsites)); rx_bgc = 0.0_r8
@@ -295,7 +298,7 @@ subroutine mgmt_pre(site, s, tec_kind, tec_thin)
    d_on(s) = .false.
    any_rem = .false.; any_ev = .false.; cu = -1.0_r8
    d_ops(s) = ''
-   rx_kill(:, s) = 0.0_r8; rx_ev(s) = 0; rx_rootc(:, s) = 0.0_r8
+   rx_kill(:, s) = 0.0_r8; rx_ev(s) = 0; rx_rootc(:, s) = 0.0_r8; rx_host(:, s) = 0.0_r8
    rk_n(:, :, s) = 0.0_r8; rk_c(:, :, s) = 0.0_r8; rk_d(:, :, s) = 0.0_r8
    rx_bgc(:, s) = 0.0_r8; sl_on(s) = .false.
 
@@ -456,6 +459,7 @@ subroutine rx_fire_apply(site, s, e)
    end do
    n_rx_events = n_rx_events + 1
    tot_rx_killed = tot_rx_killed + sum(rx_kill(:, s))
+   rx_host(1, s) = e%rx_area; rx_host(2, s) = e%rx_fuel
 end subroutine rx_fire_apply
 
 !-------------------------------------------------------------------------------
@@ -806,6 +810,16 @@ subroutine mgmt_slash(site, s, v)
    if (sl_new(s) > 0.0_r8) sl_new(s) = 0.0_r8
    v(3) = site_cwd_c(site) * area_inv
 end subroutine mgmt_slash
+
+! mgmt_rxfire: today's rx_fire on site s for the host, v(1) burned fraction (0 = none today), v(2) the
+! event's fine-fuel share (fuel_burn)
+subroutine mgmt_rxfire(s, v)
+   integer,  intent(in)  :: s
+   real(r8), intent(out) :: v(2)
+   v = 0.0_r8
+   if (.not. allocated(rx_host)) return
+   v = rx_host(:, s)
+end subroutine mgmt_rxfire
 
 subroutine mgmt_rsv(s, mode, v)
    integer,  intent(in)    :: s, mode

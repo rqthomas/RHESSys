@@ -67,7 +67,7 @@ module rhessys_fates
    use EDLoggingMortalityMod, only : host_litter_passthrough                    ! local FATES patch
    use EDLoggingMortalityMod, only : host_cwd_passthrough                       ! local FATES patch
    use EDTypesMod,           only : area_inv
-   use rhessys_fates_mgmt,   only : mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_summary, mgmt_slash, mgmt_rsv
+   use rhessys_fates_mgmt,   only : mgmt_init, mgmt_pre, mgmt_post, mgmt_write_day, mgmt_summary, mgmt_slash, mgmt_rsv, mgmt_rxfire
    use FatesPatchMod,        only : fates_patch_type
    use FatesCohortMod,       only : fates_cohort_type
    use shr_kind_mod,         only : r8 => shr_kind_r8
@@ -2000,6 +2000,15 @@ subroutine rhessys_veg_mgmt_slash(site, v) bind(C, name='rhessys_veg_mgmt_slash'
    if (site < 1 .or. site > fates%nsites) return
    call mgmt_slash(fates%sites(site), int(site), v)
 end subroutine rhessys_veg_mgmt_slash
+
+! Today's management rx_fire on site s (rhessys_fates_mgmt mgmt_rxfire): v(1) burned fraction, v(2) fine-fuel share
+subroutine rhessys_veg_mgmt_rxfire(site, v) bind(C, name='rhessys_veg_mgmt_rxfire')
+   integer(c_int), intent(in)  :: site
+   real(c_double), intent(out) :: v(2)
+   v = 0.0_r8
+   if (site < 1 .or. site > fates%nsites) return
+   call mgmt_rxfire(int(site), v)
+end subroutine rhessys_veg_mgmt_rxfire
 
 subroutine rhessys_veg_mgmt_rsv(site, mode, v) bind(C, name='rhessys_veg_mgmt_rsv')
    integer(c_int), intent(in)    :: site, mode

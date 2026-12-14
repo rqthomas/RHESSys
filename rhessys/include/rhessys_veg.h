@@ -230,6 +230,7 @@ typedef void (*veg_litter_dcmp_t)(int *site, double *v);
 typedef void (*veg_cwd_frac_t)(double *v);
 /* management: v[0] slash CWD C today's removals added (kgC/m2, reset on read), v[1] slash_resp share, v[2] site CWD C (kgC/m2) */
 typedef void (*veg_mgmt_slash_t)(int *site, double *v);
+typedef void (*veg_mgmt_rxfire_t)(int *site, double *v);
 /* management stump root reserves of a site: mode 0 get / 1 set, v[64] = C, N, tau, age by PFT (16 each) */
 typedef void (*veg_mgmt_rsv_t)(int *site, int *mode, double *v);
 /* FATES live leaf C of a site (kgC/m2), WMFire fuel */
@@ -279,6 +280,7 @@ extern veg_set_litter_direct_t p_veg_set_litter_direct;
 extern veg_litter_dcmp_t   p_veg_litter_dcmp;
 extern veg_cwd_frac_t      p_veg_cwd_frac;
 extern veg_mgmt_slash_t    p_veg_mgmt_slash;
+extern veg_mgmt_rxfire_t   p_veg_mgmt_rxfire;
 extern veg_mgmt_rsv_t      p_veg_mgmt_rsv;
 
 #define veg_init       (*p_veg_init)
@@ -312,6 +314,7 @@ extern veg_mgmt_rsv_t      p_veg_mgmt_rsv;
 #define veg_litter_dcmp   (*p_veg_litter_dcmp)
 #define veg_cwd_frac      (*p_veg_cwd_frac)
 #define veg_mgmt_slash    (*p_veg_mgmt_slash)
+#define veg_mgmt_rxfire   (*p_veg_mgmt_rxfire)
 #define veg_mgmt_rsv      (*p_veg_mgmt_rsv)
 
 /* Select the backend: "legacy" (default) or "fates". 0 on success. */
