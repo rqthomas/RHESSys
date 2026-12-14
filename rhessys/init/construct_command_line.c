@@ -39,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rhessys.h"
+struct stream_temp_defaults *construct_stream_temp_defaults(char *);
 struct	command_line_object	*construct_command_line(
 													int main_argc,
 													char **main_argv)
@@ -77,6 +78,8 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].routing_flag = 0;
 	command_line[0].surface_routing_flag = 0;
 	command_line[0].stream_routing_flag = 0;
+	command_line[0].stream_temp_flag = 0;
+	command_line[0].stream_temp = NULL;
 	command_line[0].reservoir_operation_flag = 0;
 	command_line[0].clim_repeat_flag = 0;
 	command_line[0].dclim_flag = 0;
@@ -743,6 +746,21 @@ printf("%s ",command_line[0].WUI_filename);
 				i++;
 			} /*end if*/
 
+			/*--------------------------------------------------------------*/
+			/*	-strtemp <file>: stream temperature parameters		*/
+			/*--------------------------------------------------------------*/
+			else if ( strcmp(main_argv[i],"-strtemp") == 0 ){
+				i++;
+				if ((i == main_argc) || (valid_option(main_argv[i])==1) ){
+					fprintf(stderr,"FATAL ERROR: -strtemp parameter file name not specified\n");
+					exit(EXIT_FAILURE);
+				}
+				command_line[0].stream_temp_flag = 1;
+				strcpy(command_line[0].stream_temp_filename, main_argv[i]);
+				command_line[0].stream_temp = construct_stream_temp_defaults(main_argv[i]);
+				i++;
+			}
+
 
 			/*--------------------------------------------------------------*/
 			/*		Check if the reservoir option file is next.				*/
@@ -1355,6 +1373,10 @@ printf("%s ",command_line[0].WUI_filename);
 			exit(EXIT_FAILURE); }
 			*/
 
+	if ((command_line[0].stream_temp_flag == 1) && (command_line[0].stream_routing_flag != 1)) {
+		fprintf(stderr, "FATAL ERROR: -strtemp needs stream routing (-str)\n");
+		exit(EXIT_FAILURE);
+	}
 
 	return(command_line);
 } /*end construct_command_line*/

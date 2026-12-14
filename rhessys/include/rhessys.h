@@ -536,6 +536,17 @@ double lateral_POC, lateral_PON;                /* all lateral POC/PON (includes
 double lateral_POC_sed, lateral_PON_sed;        /* soil organic matter carried with eroded sediment */
 double lateral_POC_labile, lateral_PON_labile;  /* labile (litr1) part of the leaf litter in lateral_POC/PON */
 double CPOC_in, CPON_in, CPOC_out, CPON_out;    /* coarse (leaf litter) part of POC/PON */
+/* stream temperature (-strtemp; compute_stream_temperature.c) */
+double T_gw_mem, T_sub_mem;                /* C - running means of air temperature for groundwater / soil water (state) */
+double heat_in;                            /* m3/day x C - advected heat from upstream reaches (inbox) */
+double T_mean;                             /* C - daily mean water (outflow) temperature */
+double T_lat, T_up;                        /* C - flow-weighted lateral input / upstream inflow temperature */
+double T_gw, T_sub;                        /* C - groundwater / soil water source temperatures used today */
+double Q_lat_gw, Q_lat_sub;                /* m3/day - lateral inflow: hillslope groundwater, patch streamflow (subsurface + return flow) */
+double shade, pai_rip;                     /* 0-1 shortwave shade; riparian plant area index (m2/m2) */
+double H_sw, H_lw, H_evap, H_sens;         /* kJ/m2/day - surface heat fluxes (+ = into the water) */
+int temp_is_lake;                          /* 1 = reach inside a lake/reservoir: mixing only */
+struct zone_object *temp_zone;             /* zone for met when a reach has no lateral patches */
 double SPOC_in, SPON_in, SPOC_out, SPON_out;    /* sediment-bound soil OM part of POC/PON */
 };
 
@@ -544,6 +555,31 @@ struct stream_list_object
         int num_reaches;
         double streamflow;
         struct stream_network_object *stream_network;
+        int temp_flag;                  /* 1 = stream temperature on (-strtemp) */
+        };
+/*----------------------------------------------------------*/
+/*      Stream temperature parameters (-strtemp <file>)     */
+/*----------------------------------------------------------*/
+struct stream_temp_defaults
+        {
+        double tau_gw;         /* days - groundwater running-mean time constant */
+        double dT_gw;          /* C - groundwater offset from its running mean */
+        double tau_sub;        /* days - soil water (patch streamflow) running-mean time constant */
+        double c_overhang;     /* (DIM) canopy overhang: shaded width share = min(1, c H / w) */
+        double wind_fn_mult;   /* (DIM) multiplier on the evaporation wind function */
+        double T_init;         /* C - cold-start soil water running mean */
+        double T_gw_init;      /* C - cold-start groundwater running mean */
+        int num_lake_reaches;  /* reaches inside a lake/reservoir: mixing only */
+        int *lake_reaches;
+        };
+/* daily inputs to compute_stream_temperature for one reach */
+struct stream_temp_input
+        {
+        double Q_up, heat_up;            /* m3/day; m3/day x C */
+        double Q_gw, Q_sub;              /* m3/day: hillslope groundwater; patch streamflow */
+        double tavg, tdew, Kdown, Ldown, wind, z; /* met: C, C, kJ/m2/day, kJ/m2/day, m/s, m */
+        double pai, k_ext, h_can;        /* riparian plant area index, extinction coefficient, canopy height (m) */
+        double A_x, tangent;             /* m2 cross-section; side slope */
         };
 /*----------------------------------------------------------*/
 /*      Define target object                                */
@@ -2408,6 +2444,7 @@ struct  command_line_object
         int             routing_flag;
         int             surface_routing_flag;
         int             stream_routing_flag;
+        int             stream_temp_flag;      /* -strtemp <file>: stream temperature */
         int             spinmode_flag;         /* -spinmode <ndep_mult> <years>: accelerated spin-up period */
         int             spin_active;           /* 1 while the spin-up period lasts (set daily in execute_tec) */
         double          spin_ndep_mult;        /* N deposition multiplier during the spin-up period */
@@ -2448,6 +2485,8 @@ struct  command_line_object
         int		evap_use_longwave_flag;
         int             multiscale_flag;
 	int	        parallel_flag;
+        char    stream_temp_filename[FILEPATH_LEN];
+        struct stream_temp_defaults *stream_temp;
         char    *output_prefix;
         char    WUI_filename[FILEPATH_LEN]; 
         char    routing_filename[FILEPATH_LEN];

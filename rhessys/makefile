@@ -234,6 +234,8 @@ $(OBJ)/compute_stability_correction.o \
 $(OBJ)/compute_subsurface_routing.o \
 $(OBJ)/compute_subsurface_routing_hourly.o \
 $(OBJ)/compute_stream_routing.o \
+$(OBJ)/compute_stream_temperature.o \
+$(OBJ)/construct_stream_temp_defaults.o \
 $(OBJ)/compute_surface_heat_flux.o \
 $(OBJ)/compute_subsurface_temperature_profile.o \
 $(OBJ)/compute_toc_wind.o \
@@ -946,6 +948,10 @@ $(OBJ)/recompute_gamma.o: hydro/recompute_gamma.c
 	$(CC) -c $(CFLAGS) -I include hydro/recompute_gamma.c -o $(OBJ)/recompute_gamma.o
 $(OBJ)/compute_stream_routing.o: hydro/compute_stream_routing.c
 	$(CC) -c $(CFLAGS) -I include hydro/compute_stream_routing.c -o $(OBJ)/compute_stream_routing.o
+$(OBJ)/compute_stream_temperature.o: hydro/compute_stream_temperature.c
+	$(CC) -c $(CFLAGS) -I include hydro/compute_stream_temperature.c -o $(OBJ)/compute_stream_temperature.o
+$(OBJ)/construct_stream_temp_defaults.o: init/construct_stream_temp_defaults.c
+	$(CC) -c $(CFLAGS) -I include init/construct_stream_temp_defaults.c -o $(OBJ)/construct_stream_temp_defaults.o
 $(OBJ)/compute_subsurface_routing.o: hydro/compute_subsurface_routing.c
 	$(CC) -c $(CFLAGS) -I include hydro/compute_subsurface_routing.c -o $(OBJ)/compute_subsurface_routing.o
 $(OBJ)/compute_subsurface_routing_hourly.o: hydro/compute_subsurface_routing_hourly.c

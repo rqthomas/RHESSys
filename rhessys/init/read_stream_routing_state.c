@@ -23,6 +23,56 @@
 #include <string.h>
 #include "rhessys.h"
 
+/* one reach record of an optional stream block: reach_ID and exactly n values; any other layout is fatal */
+static void read_reach_record(FILE *f, char *block, char *layout, int rec, int n, int *reach_ID, double *v)
+{
+	char line[4096], *ptr;
+	int used, k;
+	double extra;
+	if ((fgets(line, sizeof(line), f) == NULL) || (sscanf(line, "%d%n", reach_ID, &used) != 1)) k = -1;
+	else {
+		ptr = line + used;
+		for (k = 0; k < n; k++) {
+			if (sscanf(ptr, "%lf%n", &v[k], &used) != 1) break;
+			ptr += used;
+		}
+		if ((k == n) && (sscanf(ptr, "%lf", &extra) == 1)) k = n + 1;
+	}
+	if (k != n) {
+		fprintf(stderr, "FATAL ERROR: in read_stream_routing_state, %s record %d is not \"%s\" (%d values)\n",
+			block, rec, layout, n + 1);
+		exit(EXIT_FAILURE);
+	}
+}
+
+/* basin header of an optional stream block; returns the basin's stream list, or NULL if the basin has none */
+static struct stream_list_object *read_block_header(struct world_object *world, FILE *f, char *block, int *num_reaches)
+{
+	int	read_record(FILE *, char *);
+	char	record[MAXSTR];
+	int b, basin_ID;
+	struct stream_list_object *stream_list = NULL;
+	if ((fscanf(f, "%d", &basin_ID) != 1) || (read_record(f, record), fscanf(f, "%d", num_reaches) != 1)) {
+		fprintf(stderr, "FATAL ERROR: in read_stream_routing_state, bad %s header\n", block);
+		exit(EXIT_FAILURE);
+	}
+	read_record(f, record);
+	for (b=0; b < world[0].num_basin_files; b++)
+		if (world[0].basins[b][0].ID == basin_ID) stream_list = &(world[0].basins[b][0].stream_list);
+	if ((stream_list != NULL) && (stream_list->stream_network == NULL)) stream_list = NULL;
+	return(stream_list);
+}
+
+/* the reach of a stream list with this ID, or NULL */
+static struct stream_network_object *find_reach(struct stream_list_object *stream_list, int reach_ID)
+{
+	int k;
+	if (stream_list == NULL) return(NULL);
+	for (k=0; k < stream_list->num_reaches; k++)
+		if (stream_list->stream_network[k].reach_ID == reach_ID) return(&(stream_list->stream_network[k]));
+	return(NULL);
+}
+
 void	read_stream_routing_state(
 								  struct	world_object	*world,
 								  FILE	*world_file)
@@ -114,6 +164,40 @@ void	read_stream_routing_state(
 					"(%d saved reaches not found, %d reaches start empty)\n",
 					num_missing, stream_list->num_reaches - num_restored);
 		}
+	}
+	/*--------------------------------------------------------------*/
+	/*	optional blocks after the routing block, one per basin and	*/
+	/*	in any order, for the stream options that are on:		*/
+	/*	stream_temperature_state (-strtemp). Blocks of options that	*/
+	/*	are off are read and ignored.					*/
+	/*--------------------------------------------------------------*/
+	{
+		int found_t = 0, nt;
+		double v[8];
+		while (fscanf(world_file, "%s", token) == 1) {
+			if (strcmp(token, "stream_temperature_state") == 0) {
+				stream_list = read_block_header(world, world_file, token, &num_reaches);
+				if ((stream_list != NULL) && (stream_list->temp_flag != 1)) stream_list = NULL;
+				nt = 0;
+				for (i=0; i < num_reaches; i++) {
+					read_reach_record(world_file, "stream_temperature_state", "reach_ID T_mean T_gw_mem T_sub_mem",
+						i, 3, &reach_ID, v);
+					if ((reach = find_reach(stream_list, reach_ID)) == NULL) continue;
+					reach->T_mean = v[0]; reach->T_gw_mem = v[1]; reach->T_sub_mem = v[2];
+					nt++;
+				}
+				if (stream_list != NULL) {
+					found_t++;
+					if (nt != stream_list->num_reaches)
+						fprintf(stderr, "WARNING: stream_temperature_state restored %d of %d reaches; the rest start at stream_T_init\n",
+							nt, stream_list->num_reaches);
+				}
+			}
+		}
+		for (b=0; b < world[0].num_basin_files; b++)
+			if ((world[0].basins[b][0].stream_list.temp_flag == 1) && (found_t == 0))
+				fprintf(stderr, "WARNING: no stream_temperature_state in worldfile; stream temperatures start at stream_T_init\n");
+		if (found_t > 0) printf("\nStream temperature state restored for %d basin(s)\n", found_t);
 	}
 	return;
 } /*end read_stream_routing_state*/

@@ -79,6 +79,14 @@ double  compute_stream_routing(struct command_line_object *command_line,
 	double lateral_NO3, lateral_NH4, lateral_DON, lateral_DOC;   /* kg/day */
 	double lateral_sediment, lateral_POC_sed, lateral_PON_sed;   /* kg/day */
 	double lateral_POC, lateral_PON, lateral_POC_labile, lateral_PON_labile;   /* kg/day, leaf litter */
+	/* stream temperature (-strtemp): lateral flows by pathway, met and riparian canopy */
+	void compute_stream_temperature(struct stream_network_object *, struct stream_temp_input *,
+		struct stream_temp_defaults *);
+	struct stream_temp_input tin;
+	double t_area, t_cov, t_h, t_k, a, vol;
+	struct zone_object *zone;
+	struct canopy_strata_object *strata;
+	int s;
 
 
 	struct patch_object *patch;
@@ -104,6 +112,12 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		lateral_sediment = 0.0;
 		lateral_POC_sed = lateral_PON_sed = 0.0;
 		lateral_POC = lateral_PON = lateral_POC_labile = lateral_PON_labile = 0.0;
+		if (command_line[0].stream_temp_flag == 1) {
+			tin.Q_gw = tin.Q_sub = 0.0;
+			tin.tavg = tin.tdew = tin.Kdown = tin.Ldown = tin.wind = tin.z = 0.0;
+			tin.pai = 0.0;
+			t_area = t_cov = t_h = t_k = 0.0;
+		}
 	   for (j=0; j <stream_network[i].num_lateral_inputs; j++) {
 	            patch=stream_network[i].lateral_inputs[j];
 			/* every patch the stream table lists as a lateral input contributes. With a flow table (-r)
@@ -124,6 +138,29 @@ double  compute_stream_routing(struct command_line_object *command_line,
 			lateral_PON_labile += patch[0].streamflow_PON_labile * patch[0].area;
 			lateral_POC_sed += patch[0].streamflow_sedC * patch[0].area;        /* eroded soil organic matter */
 			lateral_PON_sed += patch[0].streamflow_sedN * patch[0].area;
+			if (command_line[0].stream_temp_flag == 1) {
+				/* patch streamflow (subsurface and return flow), m3/day */
+				zone = patch[0].zone;
+				a = patch[0].area;
+				vol = patch[0].streamflow * a;
+				if (vol > 0.0) tin.Q_sub += vol;
+				/* met and canopy of the stream-side patches, area-weighted */
+				t_area += a;
+				tin.tavg += a * zone[0].metv.tavg;
+				tin.tdew += a * zone[0].tdewpoint;
+				tin.Kdown += a * (zone[0].Kdown_direct + zone[0].Kdown_diffuse);
+				tin.Ldown += a * zone[0].Ldown;
+				tin.wind += a * zone[0].wind;
+				tin.z += a * zone[0].z;
+				for (s = 0; s < patch[0].num_canopy_strata; s++) {
+					strata = patch[0].canopy_strata[s];
+					if (strata[0].defaults[0][0].epc.veg_type == NON_VEG) continue;
+					tin.pai += a * strata[0].cover_fraction * strata[0].epv.proj_pai;
+					t_cov += a * strata[0].cover_fraction;
+					t_h += a * strata[0].cover_fraction * strata[0].epv.height;
+					t_k += a * strata[0].cover_fraction * strata[0].defaults[0][0].epc.ext_coef;
+				}
+			}
 	}
 
 /* route hillslope groundwater base flow through the reaches: each hillslope's base_flow enters the
@@ -133,6 +170,8 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		for (j=0; j <stream_network[i].num_neighbour_hills; j++) {
 			hillslope=stream_network[i].neighbour_hill[j];
 			lateral_input_flow += (hillslope[0].base_flow)*hillslope[0].area/dt/(stream_network[i].length); //unit:m2/s
+			if ((command_line[0].stream_temp_flag == 1) && (hillslope[0].base_flow > 0.0))
+				tin.Q_gw += hillslope[0].base_flow * hillslope[0].area;   /* m3/day */
 			if (command_line[0].grow_flag > 0) {
 				lateral_NO3 += hillslope[0].streamflow_NO3 * hillslope[0].area;
 				lateral_NH4 += hillslope[0].streamflow_NH4 * hillslope[0].area;
@@ -187,6 +226,31 @@ double  compute_stream_routing(struct command_line_object *command_line,
 		stream_network[i].previous_Qin=Qin;
 		stream_network[i].Qin=0.0;
 
+		/* stream temperature (-strtemp) */
+		if (command_line[0].stream_temp_flag == 1) {
+			if (t_area > 0.0) {
+				tin.tavg /= t_area; tin.tdew /= t_area; tin.Kdown /= t_area; tin.Ldown /= t_area;
+				tin.wind /= t_area; tin.z /= t_area; tin.pai /= t_area;
+			}
+			else {
+				/* no stream-side patches (e.g. a lake part of a reach): met of
+				   the reach's fallback zone, no canopy */
+				zone = stream_network[i].temp_zone;
+				tin.tavg = zone[0].metv.tavg; tin.tdew = zone[0].tdewpoint;
+				tin.Kdown = zone[0].Kdown_direct + zone[0].Kdown_diffuse;
+				tin.Ldown = zone[0].Ldown; tin.wind = zone[0].wind; tin.z = zone[0].z;
+				tin.pai = 0.0;
+			}
+			tin.h_can = (t_cov > 0.0) ? t_h / t_cov : 0.0;
+			tin.k_ext = (t_cov > 0.0) ? t_k / t_cov : 0.5;
+			tin.Q_up = Qin * 86400.0;
+			tin.heat_up = stream_network[i].heat_in;
+			tin.A_x = alfa * pow(max(stream_network[i].Qout, 0.0), 0.6);
+			tin.tangent = tangent;
+			compute_stream_temperature(&(stream_network[i]), &tin, command_line[0].stream_temp);
+			stream_network[i].heat_in = 0.0;
+		}
+
 		/* solutes, sediment and particles: conservative, outlet load = upstream + lateral load */
 		if (command_line[0].grow_flag > 0) {
 			stream_network[i].NO3_out = stream_network[i].NO3_in + lateral_NO3;
@@ -225,6 +289,9 @@ double  compute_stream_routing(struct command_line_object *command_line,
                             for(k=i;k<num_reaches;k++)
                                if(stream_network[k].reach_ID == downstream_neighbour){
                                     stream_network[k].Qin += Qout/stream_network[i].num_downstream_neighbours;
+					if (command_line[0].stream_temp_flag == 1)
+						stream_network[k].heat_in += Qout * 86400.0 * stream_network[i].T_mean
+							/ stream_network[i].num_downstream_neighbours;
 					if (command_line[0].grow_flag > 0) {
 						stream_network[k].NO3_in += stream_network[i].NO3_out / stream_network[i].num_downstream_neighbours;
 						stream_network[k].NH4_in += stream_network[i].NH4_out / stream_network[i].num_downstream_neighbours;
