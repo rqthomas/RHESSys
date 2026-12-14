@@ -100,6 +100,26 @@ else
 LDLIBS_FIRE = ''
 endif
 
+# --- FATES vegetation backend (optional; enable with: make fates=T) ---------
+# The selector (fates/rhessys_veg.o) is always built; the Fortran binding
+# (fates/rhessys_fates.o) and libfates link only with fates=T.
+# libfates is built outside this repo from the pinned FATES tag, in fates_lib/ next to
+# this repo (<parent>/fates_lib: cmake -S . -B build); override FATES_DIR to move it.
+fates ?= F
+ifneq ($(call bool_true,$(fates)),)
+  DEFINES += -DFATES
+  ifeq ($(origin FC),default)
+    FC = gfortran
+  endif
+  FATES_DIR ?= ../../fates_lib/build
+  FATES_INC ?= $(FATES_DIR)/mod
+  FATES_LIB ?= $(FATES_DIR)/lib
+  FFLAGS = -g -O2 -cpp -ffree-line-length-none -fopenmp -I$(FATES_INC)
+  LDLIBS_FATES = -L$(FATES_LIB) -lfates -llapack -lblas -lgfortran -lgomp
+else
+  LDLIBS_FATES =
+endif
+
 # Runtime library search paths (rpath), baked directly into the binary at
 # link time. This makes the *runtime* search for libwmfire match the
 # *build-time* -L../lib search, regardless of where the binary is later
@@ -492,6 +512,9 @@ OBJECTS += $(OBJ)/output_filter_parser.tab.o \
 $(OBJ)/lex.yy.o \
 $(OBJ)/index_struct_fields.o
 
+# Vegetation-backend selector (always) + FATES Fortran binding (fates=T)
+OBJECTS += $(OBJ)/rhessys_veg.o $(OBJ)/rhessys_soil_adaptor.o
+
 all:	dir rhessys
 
 dir:
@@ -502,18 +525,18 @@ dir:
 ifneq ($(call bool_true,$(netcdf)),)
 ifneq ($(call bool_true,$(wmfire)),)
 rhessys: $(OBJECTS) test
-	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LINK_NETCDF) $(LINK_FLEX) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(RPATH_MAIN) -v -o $(PGM)
+	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LINK_NETCDF) $(LINK_FLEX) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_FATES) $(RPATH_MAIN) -v -o $(PGM)
 else
 rhessys: $(OBJECTS) test
-	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LINK_NETCDF) $(LINK_FLEX) -v -o $(PGM)
+	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) -v -o $(PGM)
 endif
 else
 ifneq ($(call bool_true,$(wmfire)),)
 rhessys: $(OBJECTS) test
-	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LOCAL_LIBS) $(LINK_FLEX) $(LDLIBS_FIRE) $(RPATH_MAIN) -v -o $(PGM)
+	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LOCAL_LIBS) $(LINK_FLEX) $(LDLIBS_FIRE) $(LDLIBS_FATES) $(RPATH_MAIN) -v -o $(PGM)
 else
 rhessys: $(OBJECTS) test
-	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LOCAL_LIBS) $(LINK_FLEX) -v -o $(PGM)
+	$(CC) $(OBJECTS) $(CFLAGS) -I include -lm $(LOCAL_LIBS) $(LINK_FLEX) $(LDLIBS_FATES) -v -o $(PGM)
 endif
 endif
 
@@ -538,21 +561,21 @@ endif
 $(TESTS): $(OBJECTS_NO_MAIN) $(OBJECTS_TESTS)
 ifeq ($(OS), Darwin)
 ifneq ($(call bool_true,$(wmfire)),)
-	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(RPATH_TESTS) -o $@
+	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) $(RPATH_TESTS) -o $@
 else
-	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) -o $@
+	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) -o $@
 endif
 else ifeq ($(OS), Linux)
 ifneq ($(call bool_true,$(wmfire)),)
-	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(RPATH_TESTS) -lbsd -o $@
+	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) $(RPATH_TESTS) -lbsd -o $@
 else
-	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) -lbsd -o $@
+	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) -lbsd -o $@
 endif
 else
 ifneq ($(call bool_true,$(wmfire)),)
-	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(RPATH_TESTS) -o $@
+	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_FIRE) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) $(RPATH_TESTS) -o $@
 else
-	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) -o $@
+	$(CC) $(OBJECTS_NO_MAIN) $@.o $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) $(LDLIBS_TESTS) $(LINK_NETCDF) $(LINK_FLEX) $(LDLIBS_FATES) -o $@
 endif
 endif
 	cp $@ $(TESTS_ROOTDIR)
@@ -564,6 +587,19 @@ else
 $(OBJDIR_TESTS)/%.o: $(SRCDIR_TESTS)/%.c
 	$(CC) $(CFLAGS_TESTS) $(INCLUDES) $(LOCAL_LIBS) -c -o $@ $<
 endif
+
+# Vegetation backend: C selector (always) + FATES Fortran binding (fates=T)
+$(OBJ)/rhessys_veg.o: fates/rhessys_veg.c include/rhessys_veg.h
+	$(CC) -c $(CFLAGS) -I include fates/rhessys_veg.c -o $(OBJ)/rhessys_veg.o
+$(OBJ)/rhessys_soil_adaptor.o: fates/rhessys_soil_adaptor.c include/rhessys_soil_adaptor.h
+	$(CC) -c $(CFLAGS) -I include fates/rhessys_soil_adaptor.c -o $(OBJ)/rhessys_soil_adaptor.o
+
+# Standalone soil-adaptor test (no FATES, no world): make soil_adaptor_test
+soil_adaptor_test: Testing/soil_adaptor_test.c fates/rhessys_soil_adaptor.c include/rhessys_soil_adaptor.h
+	$(CC) $(CFLAGS) -I include Testing/soil_adaptor_test.c fates/rhessys_soil_adaptor.c \
+		hydro/compute_delta_water.c hydro/compute_z_final.c \
+		hydro/compute_soil_water_potential.c -lm -o $(OBJ)/soil_adaptor_test
+	$(OBJ)/soil_adaptor_test
 
 $(OBJ)/alloc.o: util/alloc.c
 	$(CC) -c $(CFLAGS) -I include util/alloc.c -o $(OBJ)/alloc.o
@@ -1291,6 +1327,8 @@ clean:
 
 clobber:
 	rm -f $(OBJECTS) $(PGM)
+	# FATES binding objects + modules: a stale module breaks the next FATES build
+	rm -f $(OBJ)/rhessys_fates.o $(OBJ)/rhessys_fates_mgmt.o rhessys_fates.mod rhessys_fates_mgmt.mod
 
 functest:
 	# Functional test: W8 fast case through the regression harness (build, run twice, determinism +
