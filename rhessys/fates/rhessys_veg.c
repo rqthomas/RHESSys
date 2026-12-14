@@ -30,7 +30,6 @@ static void dummy_veg_restart_read(const char *f, size_t *fl, struct veg_out *o)
 { (void)f; (void)fl; (void)o; }
 static void dummy_veg_mgmt_init(const char *f, size_t *fl, int *n, int *p, int *z, int *h)
 { (void)f; (void)fl; (void)n; (void)p; (void)z; (void)h; }
-static void dummy_veg_leaf_c(int *s, double *l) { (void)s; if (l) *l = 0.0; }
 static void dummy_veg_inv_assign(int *n, int *i) { (void)n; (void)i; }
 static void dummy_veg_set_ndemand(int *m) { (void)m; }
 static void dummy_veg_set_regen(int *m) { (void)m; }
@@ -50,6 +49,7 @@ static void dummy_veg_litter_dcmp(int *s, double *v) { int k; (void)s; for (k = 
 static void dummy_veg_cwd_frac(double *v) { v[0] = 0.0; v[1] = 0.0; }
 static void dummy_veg_mgmt_slash(int *s, double *v) { (void)s; v[0] = v[1] = v[2] = 0.0; }
 static void dummy_veg_mgmt_rxfire(int *s, double *v) { (void)s; v[0] = v[1] = 0.0; }
+static void dummy_veg_fire_fuels(int *s, double *t, double *l, double *f) { (void)s; (void)t; *l = 0.0; *f = 0.0; }
 static void dummy_veg_mgmt_rsv(int *s, int *m, double *v) { (void)s; (void)m; (void)v; }
 static void dummy_veg_init_site(int *site, int *patch_id, double *lat, struct veg_bc *bc)
 { (void)site; (void)patch_id; (void)lat; (void)bc; }
@@ -77,7 +77,6 @@ veg_dump_t      p_veg_dump      = dummy_veg_dump;
 veg_restart_write_t p_veg_restart_write = dummy_veg_restart_write;
 veg_restart_read_t  p_veg_restart_read  = dummy_veg_restart_read;
 veg_mgmt_init_t     p_veg_mgmt_init     = dummy_veg_mgmt_init;
-veg_leaf_c_t        p_veg_leaf_c        = dummy_veg_leaf_c;
 veg_inv_assign_t    p_veg_inv_assign    = dummy_veg_inv_assign;
 veg_set_ndemand_t   p_veg_set_ndemand   = dummy_veg_set_ndemand;
 veg_set_regen_t     p_veg_set_regen     = dummy_veg_set_regen;
@@ -97,6 +96,7 @@ veg_litter_dcmp_t   p_veg_litter_dcmp   = dummy_veg_litter_dcmp;
 veg_cwd_frac_t      p_veg_cwd_frac      = dummy_veg_cwd_frac;
 veg_mgmt_slash_t    p_veg_mgmt_slash    = dummy_veg_mgmt_slash;
 veg_mgmt_rxfire_t   p_veg_mgmt_rxfire   = dummy_veg_mgmt_rxfire;
+veg_fire_fuels_t    p_veg_fire_fuels    = dummy_veg_fire_fuels;
 veg_mgmt_rsv_t      p_veg_mgmt_rsv      = dummy_veg_mgmt_rsv;
 
 #ifdef FATES
@@ -107,7 +107,6 @@ void rhessys_veg_init(const char *paramfile, size_t *len, const char *invfile,
 void rhessys_veg_restart_write(const char *f, size_t *fl);
 void rhessys_veg_restart_read(const char *f, size_t *fl, struct veg_out *o);
 void rhessys_veg_mgmt_init(const char *f, size_t *fl, int *n, int *p, int *z, int *h);
-void rhessys_veg_leaf_c(int *s, double *l);
 void rhessys_veg_inv_assign(int *n, int *i);
 void rhessys_veg_set_ndemand(int *m);
 void rhessys_veg_set_regen(int *m);
@@ -127,6 +126,7 @@ void rhessys_veg_litter_dcmp(int *s, double *v);
 void rhessys_veg_cwd_frac(double *v);
 void rhessys_veg_mgmt_slash(int *s, double *v);
 void rhessys_veg_mgmt_rxfire(int *s, double *v);
+void rhessys_veg_fire_fuels(int *s, double *t, double *l, double *f);
 void rhessys_veg_mgmt_rsv(int *s, int *m, double *v);
 void rhessys_veg_coldstart(struct veg_out *out_all);
 void rhessys_veg_init_site(int *site, int *patch_id, double *lat, struct veg_bc *bc);
@@ -154,7 +154,6 @@ int prime_veg(const char *which)
         p_veg_restart_write = dummy_veg_restart_write;
         p_veg_restart_read  = dummy_veg_restart_read;
         p_veg_mgmt_init     = dummy_veg_mgmt_init;
-        p_veg_leaf_c        = dummy_veg_leaf_c;
         p_veg_inv_assign    = dummy_veg_inv_assign;
         p_veg_set_ndemand   = dummy_veg_set_ndemand;
         p_veg_set_regen     = dummy_veg_set_regen;
@@ -174,6 +173,7 @@ int prime_veg(const char *which)
         p_veg_cwd_frac      = dummy_veg_cwd_frac;
         p_veg_mgmt_slash    = dummy_veg_mgmt_slash;
         p_veg_mgmt_rxfire   = dummy_veg_mgmt_rxfire;
+        p_veg_fire_fuels    = dummy_veg_fire_fuels;
         p_veg_mgmt_rsv      = dummy_veg_mgmt_rsv;
         return 0;
     }
@@ -192,7 +192,6 @@ int prime_veg(const char *which)
         p_veg_restart_write = rhessys_veg_restart_write;
         p_veg_restart_read  = rhessys_veg_restart_read;
         p_veg_mgmt_init     = rhessys_veg_mgmt_init;
-        p_veg_leaf_c        = rhessys_veg_leaf_c;
         p_veg_inv_assign    = rhessys_veg_inv_assign;
         p_veg_set_ndemand   = rhessys_veg_set_ndemand;
         p_veg_set_regen     = rhessys_veg_set_regen;
@@ -212,6 +211,7 @@ int prime_veg(const char *which)
         p_veg_cwd_frac      = rhessys_veg_cwd_frac;
         p_veg_mgmt_slash    = rhessys_veg_mgmt_slash;
         p_veg_mgmt_rxfire   = rhessys_veg_mgmt_rxfire;
+        p_veg_fire_fuels    = rhessys_veg_fire_fuels;
         p_veg_mgmt_rsv      = rhessys_veg_mgmt_rsv;
         fprintf(stderr, "RHESSys vegetation backend: FATES\n");
         return 0;

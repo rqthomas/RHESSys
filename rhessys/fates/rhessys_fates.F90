@@ -2018,26 +2018,46 @@ subroutine rhessys_veg_mgmt_rsv(site, mode, v) bind(C, name='rhessys_veg_mgmt_rs
 end subroutine rhessys_veg_mgmt_rsv
 
 !-------------------------------------------------------------------------------
-! Live leaf C of site s (kgC/m2), WMFire canopy fuel
+! WMFire fuels of site s by the legacy fuel definition (execute_firespread_event.c), per cohort:
+! fire class GRASS if fates_woody = 0, SHRUB if woody and fates_allom_dbh_maxheight < 15 cm (FATES's
+! own non-tree rule, as TRS uses), else TREE.
+!   leafc      all cohorts' leaf C (kgC/m2), as legacy fuel_veg (which also counts shrub and grass leaves)
+!   shrub_fuel short SHRUB cohorts (height < thresh, the soil-def understory_height_thresh):
+!              height_prop x (leaf C + above-ground structural C, struct x fates_allom_agb_frac, the
+!              counterpart of legacy dead_stemc), height_prop = (thresh - h)/thresh (kgC/m2), as the
+!              legacy short-shrub litter-fuel term
+! Senesced grass leaves are FATES leaf litter (no standing-dead pool), so they are in the litter fuel.
 !-------------------------------------------------------------------------------
-subroutine rhessys_veg_leaf_c(site, leafc) bind(C, name='rhessys_veg_leaf_c')
+subroutine rhessys_veg_fire_fuels(site, thresh, leafc, shrub_fuel) bind(C, name='rhessys_veg_fire_fuels')
    integer(c_int), intent(in)  :: site
-   real(c_double), intent(out) :: leafc
+   real(c_double), intent(in)  :: thresh
+   real(c_double), intent(out) :: leafc, shrub_fuel
    type(fates_patch_type),  pointer :: cpatch
    type(fates_cohort_type), pointer :: ccohort
-   leafc = 0.0_r8
+   integer  :: ft
+   real(r8) :: lc, hp
+   leafc = 0.0_r8; shrub_fuel = 0.0_r8
    if (site < 1 .or. site > fates%nsites) return
    cpatch => fates%sites(site)%oldest_patch
    do while (associated(cpatch))
       ccohort => cpatch%tallest
       do while (associated(ccohort))
-         leafc = leafc + ccohort%n * ccohort%prt%GetState(leaf_organ, carbon12_element)
+         ft = ccohort%pft
+         lc = ccohort%prt%GetState(leaf_organ, carbon12_element)
+         leafc = leafc + ccohort%n * lc
+         if ((prt_params%woody(ft) == itrue) .and. (prt_params%allom_dbh_maxheight(ft) < 15.0_r8) &
+              .and. (thresh > 0.0_r8) .and. (ccohort%height < thresh)) then
+            hp = (thresh - ccohort%height) / thresh
+            shrub_fuel = shrub_fuel + hp * ccohort%n * (lc + &
+                 ccohort%prt%GetState(struct_organ, carbon12_element) * prt_params%allom_agb_frac(ft))
+         end if
          ccohort => ccohort%shorter
       end do
       cpatch => cpatch%younger
    end do
    leafc = leafc * area_inv
-end subroutine rhessys_veg_leaf_c
+   shrub_fuel = shrub_fuel * area_inv
+end subroutine rhessys_veg_fire_fuels
 
 !-------------------------------------------------------------------------------
 ! Split today's FATES litter handoff into surface and below-ground parts

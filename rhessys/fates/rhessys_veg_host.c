@@ -382,6 +382,7 @@ static struct canopy_strata_object *cwd_stratum(struct patch_object *patch)
        WMFire host fire does.
    Called before today's litter handoff, so today's FATES fire debris is not burned again. */
 static double	tot_rx_cwdc = 0.0, tot_rx_cwdn = 0.0, tot_rx_litc = 0.0, tot_rx_litn = 0.0;
+static double	tot_wm_cwdc = 0.0, tot_wm_cwdn = 0.0;	/* WMFire on legacy CWD (-demog_litter_direct) */
 static long	n_rx_host = 0;
 static void rx_host_burn(struct patch_object *patch, int site)
 {
@@ -1565,20 +1566,40 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 /*--------------------------------------------------------------------------*/
 /* WMFire coupling (-demog 3 + -firespread)                                 */
 /*--------------------------------------------------------------------------*/
-/* FATES fuels of a patch for WMFire (kgC/m2): live leaf C, standing dead leaves
-   (unfragmented FATES leaf litter; WMFire adds the RHESSys litter pools itself)
-   and above-ground CWD. 0 = not a FATES site (caller uses the legacy strata). */
+/* Fuels of a FATES patch for WMFire (kgC/m2), by the legacy fuel definition of execute_firespread_event.c
+   (WMFire adds the RHESSys litter pools litr1-4 itself):
+   veg    live leaf C of all cohorts (FATES owns the live plants);
+   litter the short-shrub term of the FATES cohorts (rhessys_veg_fire_fuels), plus, without
+          -demog_litter_direct, the unfragmented FATES leaf litter (FATES holds dead leaves about a year
+          before fragmenting them); with it FATES holds no dead leaves and they are already in litr1-4;
+   cwd    with -demog_litter_direct the legacy stratum CWD, sum of cover_fraction x cs.cwdc (the legacy
+          formula; FATES CWD goes there the day it forms), else FATES above-ground CWD.
+   0 = not a FATES site (caller uses the legacy strata). */
 int veg_host_fire_fuels(struct patch_object *patch, double *veg, double *litter, double *cwd)
 {
-	int site;
+	int site, l, k;
+	double thresh, shrub;
+	struct canopy_strata_object *st;
 	if (host_mode != 3)
 		return(0);
 	site = find_site(patch);
 	if (site == 0)
 		return(0);
-	veg_leaf_c(&site, veg);
-	*litter = max(site_out[site - 1].leaf_litter_c, 0.0);
-	*cwd = max(site_out[site - 1].ag_cwd_c, 0.0);
+	thresh = patch[0].soil_defaults[0][0].understory_height_thresh;
+	veg_fire_fuels(&site, &thresh, veg, &shrub);
+	*litter = shrub;
+	if (litter_direct) {
+		*cwd = 0.0;
+		for (l = 0; l < patch[0].num_layers; l++)
+			for (k = 0; k < patch[0].layers[l].count; k++) {
+				st = patch[0].canopy_strata[patch[0].layers[l].strata[k]];
+				*cwd += st->cover_fraction * max(st->cs.cwdc, 0.0);
+			}
+	}
+	else {
+		*litter += max(site_out[site - 1].leaf_litter_c, 0.0);
+		*cwd = max(site_out[site - 1].ag_cwd_c, 0.0);
+	}
 	return(1);
 }
 
@@ -1613,7 +1634,7 @@ void veg_host_wmfire_family(struct patch_family_object *fam)
 		litc += patch[0].family_pct_cover * (patch[0].litter_cs.litr1c * base[0]
 			+ patch[0].litter_cs.litr2c * base[1] + patch[0].litter_cs.litr3c * base[2]
 			+ patch[0].litter_cs.litr4c * base[3]
-			+ ((site > 0) ? max(site_out[site - 1].leaf_litter_c, 0.0) : 0.0));
+			+ (((site > 0) && !litter_direct) ? max(site_out[site - 1].leaf_litter_c, 0.0) : 0.0));
 	}
 	L.loss_litr1c = f * base[0]; L.loss_litr2c = f * base[1]; L.loss_litr3c = f * base[2];
 	L.loss_litr4c = f * base[3]; L.loss_soil1c = f * base[4];
@@ -1627,6 +1648,27 @@ void veg_host_wmfire_family(struct patch_family_object *fam)
 			&(patch[0].soil_ns), &(patch[0].litter_cs), &(patch[0].litter_ns), L);
 		patch[0].pspread = f * b;
 		patch[0].fire.litter_c_consumed = litc * f;
+		/* -demog_litter_direct: the fire burns the legacy CWD pools, f x 0.339 of each stratum's above-ground
+		   CWD (legacy CONSUME rule of compute_fire_effects, scaled by the burned fraction like the litter
+		   losses); below-ground CWD does not burn. Cover-weighted into the patch consumption. */
+		if (litter_direct) {
+			int l, k;
+			double dc, dn;
+			struct canopy_strata_object *cs;
+			for (l = 0; l < patch[0].num_layers; l++)
+				for (k = 0; k < patch[0].layers[l].count; k++) {
+					cs = patch[0].canopy_strata[patch[0].layers[l].strata[k]];
+					dc = f * 0.339 * max(cs->cs.cwdc, 0.0);
+					dn = f * 0.339 * max(cs->ns.cwdn, 0.0);
+					if (dc <= 0.0) continue;
+					cs->cs.cwdc -= dc;  cs->ns.cwdn -= dn;
+					cs->fe.m_cwdc_to_atmos += dc;  cs->fe.m_cwdn_to_atmos += dn;
+					patch[0].fire_c_veg_consumed += cs->cover_fraction * dc;
+					patch[0].fire_n_veg_consumed += cs->cover_fraction * dn;
+					tot_wm_cwdc += patch[0].area * cs->cover_fraction * dc;
+					tot_wm_cwdn += patch[0].area * cs->cover_fraction * dn;
+				}
+		}
 		site = find_site(patch);
 		if (site == 0)
 			continue;
@@ -2086,6 +2128,9 @@ void veg_host_finish(struct command_line_object *command_line)
 			resize_max, err_max, res_err_max);
 	if (cwd_host)
 		fprintf(stderr, "FATES host -demog_litter_direct: %.6g kgC (area-weighted) of FATES CWD put in legacy CWD pools\n", tot_cwdhost_c);
+	if (tot_wm_cwdc > 0.0)
+		fprintf(stderr, "FATES host WMFire on legacy CWD (-demog_litter_direct): %.6g kgC %.6g kgN burned (area-weighted totals)\n",
+			tot_wm_cwdc, tot_wm_cwdn);
 	if (n_rx_host > 0)
 		fprintf(stderr, "FATES host rx_fire on host pools (-demog_litter_direct): %ld site fires burned %.6g kgC %.6g kgN of "
 			"legacy CWD and %.6g kgC %.6g kgN of surface litter (area-weighted totals)\n",

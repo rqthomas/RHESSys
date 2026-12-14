@@ -4,7 +4,7 @@ WMFire (`RHESSys/FIRE/`, a C++ library) spreads fire across a raster grid once a
 
 In mode 3, the vegetation it acts on is FATES:
 - **Where and how hard it burns:** WMFire decides.
-- **What it burns:** FATES fuels.
+- **What it burns:** fuels built by the legacy fuel definition from FATES cohorts and, with `-demog_litter_direct`, the host dead-fuel pools.
 - **Who dies:** FATES cohorts, by height, following WMFire's own severity rules.
 
 Legacy-only runs (no `-demog`) are unchanged.
@@ -23,14 +23,14 @@ make fates=T wmfire=T PGM=rhessys7.5_fates_fire      # or: make wmfire=T (legacy
 
 Running needs `LD_LIBRARY_PATH=<repo>/RHESSys/lib`.
 
-## Inputs (CCR set-up, `ed_bitid/`)
+## Inputs (CCR set-up)
 
-| What | Where | How made |
-|---|---|---|
-| Fire grids `ccr.dem/.patch/.zone/.hillslope` (369 × 373, 26.465 m, 65,403 cells) | `ed_bitid/wmfire/grid/` | `RHESSysPreprocessing::write_fire_grids('ccr', template_ccr_v2.txt, spatial_data)`; it writes into the map folder, so move the files out afterwards |
-| Fire parameters | `benchmark/defs/fire_ccr.def` | `n_rows 369`, `n_cols 373`, `calc_fire_effects 1`, `fire_write 1`, `ran_seed 12345`; everything else is WMFire default |
-| World header | `benchmark/hdr_fire/ccr/ccr_fire.hdr` | `ccr.hdr` plus `1 num_fire_default_files` / def path / `1 num_fire_grid_prefix` / grid prefix (absolute path), after the stratum defaults |
-| World file | `ed_bitid/wmfire/start_fire.state` | seed state + `1 fire_parm_ID` in every patch (mandatory with `-firespread`) |
+| What | How made |
+|---|---|
+| Fire grids `ccr.dem/.patch/.zone/.hillslope` (369 × 373, 26.465 m; ASCII values only, header in `grid_info.txt`) | `RHESSysPreprocessing::write_fire_grids('ccr', template_ccr_v2.txt, spatial_data)`; it writes into the map folder, so copy the files out afterwards. For a sub-world (e.g. one catchment), set every cell whose (hillslope, zone, patch) is not in the world to -9999 in the hillslope, zone and patch grids |
+| Fire parameters | `n_rows 369`, `n_cols 373`, `calc_fire_effects 1`, `fire_write 1`, `ran_seed 12345`; everything else is WMFire default |
+| World header | the run's header plus `1 num_fire_default_files` / def path / `1 num_fire_grid_prefix` / grid prefix (absolute path), after the stratum defaults |
+| World file | `1 fire_parm_ID` in every patch (mandatory with `-firespread`) |
 
 Command-line additions: `-firespread 26.46504`, the cell size in metres.
 
@@ -38,11 +38,12 @@ WMFire writes `FireSizes0.txt` (cells burned, year, month, wind, direction, igni
 
 ## Coupling (mode 3)
 
-1. **Fuels.**
-   - Live fuel: FATES leaf C.
-   - Litter fuel: RHESSys litter pools plus the FATES standing dead leaves.
-   - CWD fuel: FATES above-ground CWD.
-   - Legacy strata are not read for FATES sites.
+1. **Fuels** (the legacy fuel definition of `execute_firespread_event.c`, per FATES cohort; `rhessys_veg_fire_fuels`):
+   - Fire class per PFT from FATES's own parameters: GRASS if `fates_woody` = 0, SHRUB if woody and `fates_allom_dbh_maxheight` < 15 cm, else TREE.
+   - Live fuel: leaf C of all cohorts.
+   - Litter fuel: RHESSys litter pools litr1–4, plus the short-shrub term (SHRUB cohorts below the soil-def `understory_height_thresh`: height_prop × (leaf C + above-ground structural C), height_prop = (thresh − h)/thresh, the counterpart of the legacy shrub term), plus, without `-demog_litter_direct`, the unfragmented FATES leaf litter (FATES holds dead leaves about a year). With `-demog_litter_direct` FATES holds no dead leaves; they are in litr1–4. Senesced grass leaves are leaf litter either way (FATES has no standing-dead pool).
+   - CWD fuel: with `-demog_litter_direct`, Σ cover_fraction × `cs.cwdc` of the patch's strata (the legacy formula; FATES dead wood goes to those pools the day it forms); without it, FATES above-ground CWD.
+   - Live legacy strata are not read for FATES sites.
 2. **One fire per patch per month.** WMFire's per-cell burns are summed for each patch family:
    - burned fraction `f` = Σ share of the burned cells;
    - intensity `b` = mean burn of those cells.
@@ -56,6 +57,7 @@ WMFire writes `FireSizes0.txt` (cells burned, year, month, wind, direction, igni
    Crown consumption uses the same form with `k = consumption`. FATES fuel consumption uses WMFire's fractions: leaves 1, twigs and small branches 0.85, large branches and trunks 0.339. FATES does the patch split, killed trees → litter/CWD, and burned C/N → atmosphere. The burned C/N is in the host N budget.
 4. **RHESSys bookkeeping.**
    - RHESSys litter and surface-soil losses (WMFire's fractions) are scaled by `f`.
+   - With `-demog_litter_direct`, f × 0.339 of each stratum's above-ground legacy CWD burns (legacy CONSUME rule of `compute_fire_effects`), to `fe.m_cwdc/n_to_atmos` and the patch fire consumption (cover-weighted); below-ground CWD does not burn. Management `rx_fire` burns the same pools by the same rule.
    - Legacy strata are left untouched (inert shadow).
    - TEC disturbance events on the same day take precedence.
 
