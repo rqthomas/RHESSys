@@ -208,11 +208,11 @@ typedef void (*veg_set_disperse_geom_t)(int *nsites, double *x, double *y, doubl
 /* upper bound on FATES's dynamic leaf-to-fineroot ratio (<= 0: none) */
 typedef void (*veg_set_l2fr_max_t)(double *l2fr_max);
 typedef void (*veg_set_min_n_t)(double *min_n);
-/* -demog_mort_disturb: per-site fates_mort_disturb_frac override (FATES host patch; < 0 = parameter) */
+/* settings mort_disturb: per-site fates_mort_disturb_frac override (FATES host patch; < 0 = parameter) */
 typedef void (*veg_set_mort_disturb_t)(int *site, double *frac);
-/* -demog_browse: rate (1/yr), height (m), PFT bit mask (FATES host patch) */
+/* settings browse: rate (1/yr), height (m), PFT bit mask (FATES host patch) */
 typedef void (*veg_set_browse_t)(double *rate, double *height, int *mask);
-/* -demog_suppress: critical dbh growth (cm/yr), max dbh (cm), n PFTs, rate by PFT (1/yr), min canopy layer (FATES host patch) */
+/* settings suppress: critical dbh growth (cm/yr), max dbh (cm), n PFTs, rate by PFT (1/yr), min canopy layer (FATES host patch) */
 typedef void (*veg_set_suppress_t)(double *gcrit, double *dbhmax, int *npft, double *rate, int *minlayer);
 /* today's FATES litter by source (g/m2/day): C leaf, seed, AG CWD, fine root, BG CWD; then N likewise */
 typedef void (*veg_litter_src_t)(int *site, double *v);

@@ -111,7 +111,7 @@ struct routing_list_object *construct_routing_topology(
       exit(EXIT_FAILURE);
     }
 		rlist->list[i] = patch;
-		patch[0].flow_x = x;		/* flow-table centroid, grid cells (-demog_disperse) */
+		patch[0].flow_x = x;		/* flow-table centroid, grid cells (settings disperse_cell) */
 		patch[0].flow_y = y;
 
 		if ((patch[0].soil_defaults[0][0].Ksat_0 < ZERO))	

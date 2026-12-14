@@ -1240,16 +1240,16 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		int sm = command_line[0].demog_trs ? 2 : 1;
 		veg_set_regen(&sm);
 		if (command_line[0].demog_trs)
-			fprintf(stderr, "FATES host: Tree Recruitment Scheme with seedling dynamics (-demog_trs; fates_trs_* parameters)\n");
+			fprintf(stderr, "FATES host: Tree Recruitment Scheme with seedling dynamics (settings regeneration_model trs; fates_trs_* parameters)\n");
 		sm = command_line[0].demog_dayl;
 		veg_set_dayl(&sm);
 		sm = command_line[0].demog_disperse;
 		veg_set_disperse(&sm);
 		if (command_line[0].demog_disperse)
-			fprintf(stderr, "FATES host: seed dispersal between neighbouring sites, %.3f m per flow-table unit (-demog_disperse)\n",
+			fprintf(stderr, "FATES host: seed dispersal between neighbouring sites, %.3f m per flow-table unit (settings disperse_cell)\n",
 				command_line[0].demog_disperse_cell);
 		if (command_line[0].demog_dayl)
-			fprintf(stderr, "FATES host: day-length factor on photosynthetic capacity (-demog_dayl)\n");
+			fprintf(stderr, "FATES host: day-length factor on photosynthetic capacity (settings daylength_factor)\n");
 		if (command_line[0].demog_wetcanopy)
 			fprintf(stderr, "FATES host: transpiration excludes the wet-canopy drying time (-demog_wetcanopy)\n");
 		host_rootcap = command_line[0].demog_rootcap;
@@ -1260,10 +1260,10 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 			fprintf(stderr, "FATES host: FATES roots limited to the RHESSys root zone (-demog_rootcap)\n");
 		veg_set_min_n(&command_line[0].demog_min_n);
 		if (command_line[0].demog_min_n > 0.0)
-			fprintf(stderr, "FATES host: cohorts below %.3g stems/ha terminated (-demog_min_n)\n", command_line[0].demog_min_n);
+			fprintf(stderr, "FATES host: cohorts below %.3g stems/ha terminated (settings min_n)\n", command_line[0].demog_min_n);
 		veg_set_l2fr_max(&command_line[0].demog_l2fr_max);
 		if (command_line[0].demog_l2fr_max > 0.0)
-			fprintf(stderr, "FATES host: leaf-to-fineroot ratio capped at %.2f (-demog_l2fr_max)\n", command_line[0].demog_l2fr_max);
+			fprintf(stderr, "FATES host: leaf-to-fineroot ratio capped at %.2f (settings l2fr_max)\n", command_line[0].demog_l2fr_max);
 	}
 	veg_init(command_line[0].fates_paramfile, &pf_len, inv_mapped ? inv_ctrl : command_line[0].fates_invfile,
 		&inv_len, path, &log_len, &nlevsoil, &nlevdecomp, &command_line[0].demog_flag,
@@ -1359,7 +1359,7 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 
 	/*--- diagnostics: the first site, picked before sorting the map ---*/
 	diag_patch = smap[0].patch;
-	/*--- seed dispersal (-demog_disperse): site centroids (flow-table x, y x cell size, m) and areas ---*/
+	/*--- seed dispersal (settings disperse_cell): site centroids (flow-table x, y x cell size, m) and areas ---*/
 	if (command_line[0].demog_disperse) {
 		double *dx = (double *) calloc(nsites, sizeof(double));
 		double *dy = (double *) calloc(nsites, sizeof(double));
@@ -1378,14 +1378,14 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		veg_set_disperse_geom(&ns, dx, dy, da);
 		free(dx); free(dy); free(da);
 	}
-	/*--- -demog_browse: browse mortality of small saplings ---*/
+	/*--- settings browse: browse mortality of small saplings ---*/
 	if (command_line[0].demog_browse_rate > 0.0) {
 		veg_set_browse(&command_line[0].demog_browse_rate, &command_line[0].demog_browse_height,
 			&command_line[0].demog_browse_mask);
-		fprintf(stderr, "FATES host: browse mortality %.3g /yr on trees below %.3g m, PFT mask %d (-demog_browse)\n",
+		fprintf(stderr, "FATES host: browse mortality %.3g /yr on trees below %.3g m, PFT mask %d (settings browse)\n",
 			command_line[0].demog_browse_rate, command_line[0].demog_browse_height, command_line[0].demog_browse_mask);
 	}
-	/*--- -demog_suppress: growth-dependent (suppression) mortality ---*/
+	/*--- settings suppress: growth-dependent (suppression) mortality ---*/
 	if ((command_line[0].demog_supp_gcrit > 0.0) && (command_line[0].demog_supp_npft > 0)) {
 		int k;
 		veg_set_suppress(&command_line[0].demog_supp_gcrit, &command_line[0].demog_supp_dbhmax,
@@ -1393,9 +1393,9 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		fprintf(stderr, "FATES host: suppression mortality rate x (1 - g/%.3g cm/yr), dbh < %.3g cm, canopy layer >= %d, rate by PFT:",
 			command_line[0].demog_supp_gcrit, command_line[0].demog_supp_dbhmax, command_line[0].demog_supp_minlayer);
 		for (k = 0; k < command_line[0].demog_supp_npft; k++) fprintf(stderr, " %.3g", command_line[0].demog_supp_rate[k]);
-		fprintf(stderr, " /yr (-demog_suppress); the growth running mean is not in the restart (resets to 1 cm/yr)\n");
+		fprintf(stderr, " /yr (settings suppress); the growth running mean is not in the restart (resets to 1 cm/yr)\n");
 	}
-	/*--- -demog_mort_disturb: per-site fates_mort_disturb_frac for the listed patches ---*/
+	/*--- settings mort_disturb: per-site fates_mort_disturb_frac for the listed patches ---*/
 	if (command_line[0].demog_mdist_frac >= 0.0) {
 		int k, nset = 0;
 		for (s = 0; s < nsites; s++)
@@ -1405,7 +1405,7 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 					veg_set_mort_disturb(&site, &command_line[0].demog_mdist_pfrac[k]);
 					nset++;
 				}
-		fprintf(stderr, "FATES host: fates_mort_disturb_frac set on %d of %d listed patches (-demog_mort_disturb):",
+		fprintf(stderr, "FATES host: fates_mort_disturb_frac set on %d of %d listed patches (settings mort_disturb):",
 			nset, command_line[0].demog_mdist_n);
 		for (k = 0; k < command_line[0].demog_mdist_n; k++)
 			fprintf(stderr, " %d=%.3g", command_line[0].demog_mdist_pid[k], command_line[0].demog_mdist_pfrac[k]);

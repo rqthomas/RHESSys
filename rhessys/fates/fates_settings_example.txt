@@ -1,0 +1,14 @@
+# Example FATES settings file (-demog_settings <file>; see fates/read_fates_settings.c).
+# One keyword per line; '#' starts a comment. Every keyword is optional: a missing keyword means
+# stock FATES / off. Unknown keywords, bad values and unknown PFT names stop the run.
+# PFT names are those of fates_pftname in the FATES parameter file. Settings are not stored in
+# restart files: give the same file again when restarting.
+# The values below are the Carvins Cove (CCR) set used with the 8-PFT parameter file.
+regeneration_model  trs          # FATES regeneration_model: default | trs (Tree Recruitment Scheme)
+daylength_factor    on           # FATES use_daylength_factor_switch; host supplies (dayl/dayl_max)^2
+disperse_cell       26.465       # seed dispersal between neighbouring sites, m per flow-table unit
+min_n               0.01         # cohort termination density, stems/ha
+l2fr_max            1.5          # cap on the dynamic leaf:fine-root ratio
+browse              0.2 2.0 oak_dry,maple,shrub_pioneer,oak_mesic        # rate 1/yr, height m, PFTs
+suppress            1000 30 2 pine_white:0.1 tulip:0.2 locust:0.2       # g_crit cm/yr, dbh_max cm, min canopy layer, PFT:rate 1/yr (unlisted 0)
+mort_disturb        0 88,91,95,96                                         # fates_mort_disturb_frac for these patch IDs; repeatable

@@ -515,7 +515,7 @@ $(OBJ)/lex.yy.o \
 $(OBJ)/index_struct_fields.o
 
 # Vegetation-backend selector (always) + FATES Fortran binding (fates=T)
-OBJECTS += $(OBJ)/rhessys_veg.o $(OBJ)/rhessys_veg_host.o $(OBJ)/rhessys_soil_adaptor.o \
+OBJECTS += $(OBJ)/rhessys_veg.o $(OBJ)/rhessys_veg_host.o $(OBJ)/rhessys_soil_adaptor.o $(OBJ)/read_fates_settings.o \
 	$(VEG_FORTRAN_OBJ)
 
 all:	dir rhessys
@@ -596,6 +596,8 @@ $(OBJ)/rhessys_veg.o: fates/rhessys_veg.c include/rhessys_veg.h
 	$(CC) -c $(CFLAGS) -I include fates/rhessys_veg.c -o $(OBJ)/rhessys_veg.o
 $(OBJ)/rhessys_veg_host.o: fates/rhessys_veg_host.c include/rhessys_veg.h include/rhessys_soil_adaptor.h
 	$(CC) -c $(CFLAGS) -I include fates/rhessys_veg_host.c -o $(OBJ)/rhessys_veg_host.o
+$(OBJ)/read_fates_settings.o: fates/read_fates_settings.c
+	$(CC) -c $(CFLAGS) -I include fates/read_fates_settings.c -o $(OBJ)/read_fates_settings.o
 $(OBJ)/rhessys_soil_adaptor.o: fates/rhessys_soil_adaptor.c include/rhessys_soil_adaptor.h
 	$(CC) -c $(CFLAGS) -I include fates/rhessys_soil_adaptor.c -o $(OBJ)/rhessys_soil_adaptor.o
 ifneq ($(call bool_true,$(fates)),)

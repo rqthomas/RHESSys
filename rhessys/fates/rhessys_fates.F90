@@ -166,9 +166,9 @@ module rhessys_fates
    ! growth about half leaf + fine root, so the stock weighting under-states the need ~3x; and in lean years
    ! C refilling the C store needs no N. Falls back to stock weighting when nothing was allocated (2026-11-14).
    logical, save :: nprod_need = .false.
-   integer, save :: regen_model_sel = default_regeneration   ! or TRS_regeneration (-demog_trs); set before init
-   integer, save :: dayl_sel = 0             ! 1 = day-length factor on vcmax/jmax (-demog_dayl); set before init
-   ! Seed dispersal between neighbouring sites (-demog_disperse; see disperse_seeds): FATES sends
+   integer, save :: regen_model_sel = default_regeneration   ! or TRS_regeneration (settings regeneration_model trs); set before init
+   integer, save :: dayl_sel = 0             ! 1 = day-length factor on vcmax/jmax (settings daylength_factor); set before init
+   ! Seed dispersal between neighbouring sites (settings disperse_cell; see disperse_seeds): FATES sends
    ! fates_seed_dispersal_fraction of each site's seed rain (the share crossing the patch boundary) to
    ! site%seed_out; the host splits it among the other sites whose edge gap g = centroid distance - r_i - r_j
    ! (r = sqrt(area/pi)) is <= fates_seed_dispersal_max_dist (m), in proportion to exp(-max(g,0)/a) r_j with
@@ -369,7 +369,7 @@ subroutine rhessys_veg_init(c_paramfile, pf_len, c_invfile, inv_len, c_logfile, 
    call set_fates_ctrlparms('soilwater_ipedof', ival=0)          ! only used by FATES-Hydro (off)
 
    ! history (RHESSys owns output -> minimal FATES history, no seed dispersal)
-   call set_fates_ctrlparms('seeddisp_cadence',    ival=merge(fates_dispersal_cadence_daily, 0, disp_sel == 1))  ! -demog_disperse
+   call set_fates_ctrlparms('seeddisp_cadence',    ival=merge(fates_dispersal_cadence_daily, 0, disp_sel == 1))  ! settings disperse_cell
    call set_fates_ctrlparms('hist_hifrq_dimlevel', ival=0)
    call set_fates_ctrlparms('hist_dynam_dimlevel', ival=0)
 
@@ -400,12 +400,12 @@ subroutine rhessys_veg_init(c_paramfile, pf_len, c_invfile, inv_len, c_logfile, 
 
    ! photosynthesis / physiology model selectors (FATES defaults)
    call set_fates_ctrlparms('photosynth_acclimation',      ival=photosynth_acclim_model_none)
-   call set_fates_ctrlparms('use_daylength_factor_switch', ival=merge(itrue, ifalse, dayl_sel == 1))  ! -demog_dayl; bc_in dayl_factor = (dayl/dayl_max)^2
+   call set_fates_ctrlparms('use_daylength_factor_switch', ival=merge(itrue, ifalse, dayl_sel == 1))  ! settings daylength_factor; bc_in dayl_factor = (dayl/dayl_max)^2
    call set_fates_ctrlparms('stomatal_model',          ival=ballberry_model)
    call set_fates_ctrlparms('stomatal_assim_model',    ival=net_assim_model)
    call set_fates_ctrlparms('maintresp_leaf_model',    ival=lmrmodel_ryan_1991)
    call set_fates_ctrlparms('mort_cstarvation_model',  ival=cstarvation_model_lin)
-   call set_fates_ctrlparms('regeneration_model',      ival=regen_model_sel)  ! default, or TRS (-demog_trs)
+   call set_fates_ctrlparms('regeneration_model',      ival=regen_model_sel)  ! default, or TRS (settings regeneration_model trs)
    call set_fates_ctrlparms('radiation_model',         ival=norman_solver)
    call set_fates_ctrlparms('electron_transport_model',ival=FvCB1980)
 
@@ -1356,7 +1356,7 @@ subroutine rhessys_veg_set_l2fr_max(x) bind(C, name='rhessys_veg_set_l2fr_max')
 end subroutine rhessys_veg_set_l2fr_max
 
 subroutine rhessys_veg_set_browse(rate, height, mask) bind(C, name='rhessys_veg_set_browse')
-   ! -demog_browse: browse mortality (1/yr) of tree cohorts shorter than height (m) in the PFT bit mask
+   ! settings browse: browse mortality (1/yr) of tree cohorts shorter than height (m) in the PFT bit mask
    ! (FATES host patch variables in EDMortalityFunctionsMod); rate <= 0 = off
    use EDMortalityFunctionsMod, only : host_browse_rate, host_browse_height, host_browse_mask
    real(c_double), intent(in) :: rate, height
@@ -1367,7 +1367,7 @@ subroutine rhessys_veg_set_browse(rate, height, mask) bind(C, name='rhessys_veg_
 end subroutine rhessys_veg_set_browse
 
 subroutine rhessys_veg_set_suppress(gcrit, dbhmax, npft, rate, minlayer) bind(C, name='rhessys_veg_set_suppress')
-   ! -demog_suppress: growth-dependent mortality, rate(pft) (1/yr) x (1 - g/gcrit) for cohorts with dbh < dbhmax
+   ! settings suppress: growth-dependent mortality, rate(pft) (1/yr) x (1 - g/gcrit) for cohorts with dbh < dbhmax
    ! (cm) whose ~1-yr mean dbh growth g < gcrit (cm/yr) (FATES host patch variables in
    ! EDMortalityFunctionsMod) in canopy layer >= minlayer (1 = all, 2 = understory only); gcrit <= 0 = off
    use EDMortalityFunctionsMod, only : host_supp_rate, host_supp_gcrit, host_supp_dbhmax, host_supp_minlayer
@@ -1382,7 +1382,7 @@ subroutine rhessys_veg_set_suppress(gcrit, dbhmax, npft, rate, minlayer) bind(C,
 end subroutine rhessys_veg_set_suppress
 
 subroutine rhessys_veg_set_mort_disturb(site, frac) bind(C, name='rhessys_veg_set_mort_disturb')
-   ! -demog_mort_disturb: this site's share of canopy mortality that opens a new (gap) patch
+   ! settings mort_disturb: this site's share of canopy mortality that opens a new (gap) patch
    ! (FATES host patch field ed_site_type%host_mort_disturb_frac; < 0 = fates_mort_disturb_frac)
    integer(c_int), intent(in) :: site
    real(c_double), intent(in) :: frac
@@ -1435,14 +1435,14 @@ subroutine rhessys_veg_set_disperse_geom(n, x, y, area) bind(C, name='rhessys_ve
    do ft = 1, numpft
       if (.not. (EDPftvarcon_inst%seed_dispersal_fraction(ft) >= 0.0_r8 .and. &
                  EDPftvarcon_inst%seed_dispersal_fraction(ft) <= 1.0_r8)) then
-         write(fates_log_unit,*) 'rhessys_fates: -demog_disperse: fates_seed_dispersal_fraction must be set (0-1) ', &
+         write(fates_log_unit,*) 'rhessys_fates: settings disperse_cell: fates_seed_dispersal_fraction must be set (0-1) ', &
               'for every pft; pft ', ft, ' = ', EDPftvarcon_inst%seed_dispersal_fraction(ft)
          error stop 'rhessys_fates: fates_seed_dispersal_fraction unset'
       end if
       if (EDPftvarcon_inst%seed_dispersal_fraction(ft) > 0.0_r8) then
          a = EDPftvarcon_inst%seed_dispersal_pdf_scale(ft); d = EDPftvarcon_inst%seed_dispersal_max_dist(ft)
          if (.not. (a > 0.0_r8 .and. a < 1.0e6_r8 .and. d > 0.0_r8 .and. d < 1.0e6_r8)) then
-            write(fates_log_unit,*) 'rhessys_fates: -demog_disperse: pft ', ft, ' disperses seed but ', &
+            write(fates_log_unit,*) 'rhessys_fates: settings disperse_cell: pft ', ft, ' disperses seed but ', &
                  'fates_seed_dispersal_pdf_scale / _max_dist are not set (m): ', a, d
             error stop 'rhessys_fates: seed dispersal parameters missing'
          end if
@@ -1495,7 +1495,7 @@ subroutine rhessys_veg_set_disperse_geom(n, x, y, area) bind(C, name='rhessys_ve
 end subroutine rhessys_veg_set_disperse_geom
 
 !-------------------------------------------------------------------------------
-! -demog_disperse: today's dispersed seed (site%seed_out, kgC per FATES site area per day, C only -- host
+! settings disperse_cell: today's dispersed seed (site%seed_out, kgC per FATES site area per day, C only -- host
 ! patch to SeedUpdate) spread over the neighbours; site%seed_in = what each site receives, used by
 ! tomorrow's SeedUpdate; seed_out reset. Serial (after the OpenMP site loop). Yearly totals to the log.
 !-------------------------------------------------------------------------------

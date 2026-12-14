@@ -2000,7 +2000,7 @@ struct patch_object
 	//int				wuiID;
         double  x;                                                                      /* meters       */
         double  y;                                                                      /* meters       */
-        double  flow_x, flow_y;                                                         /* flow-table centroid (grid cells; -demog_disperse) */
+        double  flow_x, flow_y;                                                         /* flow-table centroid (grid cells; settings disperse_cell) */
         double  z;                                                                      /* meters       */
         double  area;                   /* sq meters    */
         double  acc_year_trans;         /* m water      */
@@ -2508,25 +2508,26 @@ struct  command_line_object
         char            fates_paramfile[FILEPATH_LEN];    /* FATES JSON parameter file (when demog_flag > 0) */
         char            fates_invfile[FILEPATH_LEN];      /* FATES inventory control file (-demog_inv); empty = cold start */
         int             demog_restart;                    /* 1 = start FATES from <world file>.fates (+ .fates_host) (-demog_restart) */
+        char            fates_settingsfile[FILEPATH_LEN]; /* FATES settings file (-demog_settings; read_fates_settings.c); empty = none */
         char            fates_mgmtfile[FILEPATH_LEN];     /* FATES forest-management driver file (-demog_mgmt); empty = none */
-        double          demog_browse_rate;                /* > 0: extra mortality (1/yr) of tree cohorts below demog_browse_height (-demog_browse) */
+        double          demog_browse_rate;                /* > 0: extra mortality (1/yr) of tree cohorts below demog_browse_height (settings browse) */
         double          demog_browse_height;              /* m */
         int             demog_browse_mask;                /* bit k-1 set: PFT k is browsed */
-        double          demog_supp_gcrit;                 /* > 0: growth-dependent mortality below this ~1-yr mean dbh growth (cm/yr) (-demog_suppress) */
+        double          demog_supp_gcrit;                 /* > 0: growth-dependent mortality below this ~1-yr mean dbh growth (cm/yr) (settings suppress) */
         double          demog_supp_dbhmax;                /* cm: applies to cohorts below this dbh */
         int             demog_supp_npft;                  /* number of rates given */
         double          demog_supp_rate[30];              /* 1/yr at zero growth, by PFT */
         int             demog_supp_minlayer;              /* applies in this canopy layer or below (1 = all, 2 = understory) */
-        double          demog_mdist_frac;                 /* fates_mort_disturb_frac override for the listed patches (-demog_mort_disturb); < 0 = off */
+        double          demog_mdist_frac;                 /* fates_mort_disturb_frac override for the listed patches (settings mort_disturb); < 0 = off */
         int             demog_mdist_n;                    /* number of patch IDs in demog_mdist_pid */
         int             demog_mdist_pid[256];             /* RHESSys patch IDs that get demog_mdist_frac */
-        double          demog_mdist_pfrac[256];           /* per listed patch: its fraction (-demog_mort_disturb may be repeated; each use appends) */
-        double          demog_min_n;                      /* > 0: FATES cohorts below this density (stems/ha) are terminated (-demog_min_n) */
-        double          demog_l2fr_max;                   /* > 0: cap on FATES's dynamic leaf-to-fineroot ratio (-demog_l2fr_max) */
-        int             demog_disperse;                   /* 1 = seed dispersal between neighbouring FATES sites (-demog_disperse <cell m>) */
+        double          demog_mdist_pfrac[256];           /* per listed patch: its fraction (settings mort_disturb may be repeated; each use appends) */
+        double          demog_min_n;                      /* > 0: FATES cohorts below this density (stems/ha) are terminated (settings min_n) */
+        double          demog_l2fr_max;                   /* > 0: cap on FATES's dynamic leaf-to-fineroot ratio (settings l2fr_max) */
+        int             demog_disperse;                   /* 1 = seed dispersal between neighbouring FATES sites (settings disperse_cell <cell m>) */
         double          demog_disperse_cell;              /* m per flow-table coordinate unit (DEM cell size) */
-        int             demog_dayl;                       /* 1 = FATES day-length factor on vcmax/jmax, (dayl/dayl_max)^2 as CLM (-demog_dayl) */
-        int             demog_trs;                        /* 1 = FATES Tree Recruitment Scheme with seedling dynamics (-demog_trs) */
+        int             demog_dayl;                       /* 1 = FATES day-length factor on vcmax/jmax, (dayl/dayl_max)^2 as CLM (settings daylength_factor) */
+        int             demog_trs;                        /* 1 = FATES Tree Recruitment Scheme with seedling dynamics (settings regeneration_model trs) */
         int             demog_rootdyn;                    /* 1 = host root depth from FATES root C with the legacy Arora & Boer equation (-demog_rootdyn) */
         int             demog_nlegacy;                    /* 1 = legacy-like FATES plant N claim: growth need + store refill, no root capacity (-demog_nlegacy) */
         int             demog_nprod;                      /* 1 = FATES growth N need at the N:C of the latest daily allocation, C store at 0 (-demog_nprod) */

@@ -59,19 +59,12 @@ int	 valid_option( char *command_line){
 		(strcmp(command_line,"-st")  == 0) ||
 		(strcmp(command_line,"-demog") == 0) ||
 		(strcmp(command_line,"-demog_inv") == 0) ||
+		(strcmp(command_line,"-demog_settings") == 0) ||
 		(strcmp(command_line,"-demog_restart") == 0) ||
 		(strcmp(command_line,"-demog_mgmt") == 0) ||
 		(strcmp(command_line,"-demog_wetcanopy") == 0) ||
 		(strcmp(command_line,"-demog_rootcap") == 0) ||
 		(strcmp(command_line,"-demog_nprod") == 0) ||
-		(strcmp(command_line,"-demog_trs") == 0) ||
-		(strcmp(command_line,"-demog_dayl") == 0) ||
-		(strcmp(command_line,"-demog_disperse") == 0) ||
-		(strcmp(command_line,"-demog_l2fr_max") == 0) ||
-		(strcmp(command_line,"-demog_min_n") == 0) ||
-		(strcmp(command_line,"-demog_mort_disturb") == 0) ||
-		(strcmp(command_line,"-demog_browse") == 0) ||
-		(strcmp(command_line,"-demog_suppress") == 0) ||
 		(strcmp(command_line,"-demog_litter_direct") == 0) ||
 		(strcmp(command_line,"-strbgc")  == 0) ||
 		(strcmp(command_line,"-strtemp")  == 0) ||
