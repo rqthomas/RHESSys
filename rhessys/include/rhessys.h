@@ -411,6 +411,9 @@ struct accumulate_patch_object
    double stream_DON;
    double stream_NO3;
    double stream_NH4;
+   double stream_POC;      /* kgC/m2 - leaf litter into streams + organic C on eroded sediment */
+   double stream_PON;      /* kgN/m2 */
+   double NO3_loss;        /* kgN/m2 - soil NO3 out - in (net lateral export); yearly patch output */
    double streamflow;
    double leach;
    double denitrif;

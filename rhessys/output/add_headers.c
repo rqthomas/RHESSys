@@ -172,7 +172,7 @@ void add_headers(struct world_output_file_object *world_output_files,
 	/*--------------------------------------------------------------*/
 	outfile = world_output_files[0].basin[0].monthly;
 	check = fprintf(outfile,
-		"%s %s %s %s %s %s %s %s %s %s %s %s %s %s\n", 
+		"%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n", 
 		"month",
 		"year",
 		"basinID",
@@ -186,13 +186,14 @@ void add_headers(struct world_output_file_object *world_output_files,
 		"lai",
 		"nitrif",
 		"mineralized",
-		"uptake");
+		"uptake",
+		"streamflow_NH4", "streamflow_DON", "streamflow_DOC", "N_loss", "streamflow_POC", "streamflow_PON");
 	/*--------------------------------------------------------------*/
 	/*	Yearly 							*/
 	/*--------------------------------------------------------------*/
 	outfile = world_output_files[0].basin[0].yearly;
 	check = fprintf(outfile,
-		"%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n", 
+		"%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n", 
 		"year",
 		"basinID",
 		"streamflow",
@@ -202,7 +203,8 @@ void add_headers(struct world_output_file_object *world_output_files,
 		"DON",
 		"et",
 		"psn","lai","nitrif",
-		"mineralized", "uptake", "num_thresh","pet");
+		"mineralized", "uptake", "num_thresh","pet",
+		"streamflow_NH4", "streamflow_DON", "streamflow_DOC", "N_loss", "streamflow_POC", "streamflow_PON");
 	}
 
 	/*--------------------------------------------------------------*/
@@ -439,7 +441,7 @@ void add_headers(struct world_output_file_object *world_output_files,
 	/*	Yearly							*/
 	/*--------------------------------------------------------------*/
 	outfile = world_output_files[0].patch[0].yearly;
-	fprintf(outfile, "%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n" ,
+	fprintf(outfile, "%s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s %s\n" ,
 			"year",
 			"basinID",
 			"hillID",
@@ -458,7 +460,8 @@ void add_headers(struct world_output_file_object *world_output_files,
 			"uptake","Theta","sd",
 			"pkswe", "pktrans", "pkpet", "streamflow", "Qin","Qout","rec.wyd","rec.pet.wyd", 
 			"ndays_sat", "ndays_sat70", "midsm_wyd",
-			"area","pet","pcp","burn","snowin","pot_recharge","recharge","recharge.wyd","pot_recharge.wyd"
+			"area","pet","pcp","burn","snowin","pot_recharge","recharge","recharge.wyd","pot_recharge.wyd",
+			"NO3_loss"
 			);
 		/* Cleanup note: check is assigned from fprintf return values for optional diagnostics and intentionally unused. */
 		(void)check;
