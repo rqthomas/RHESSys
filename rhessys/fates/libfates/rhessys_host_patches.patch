@@ -759,3 +759,63 @@
  
      ! Find the updated target fineroot biomass
      call bfineroot(dbh,ipft,canopy_trim, l2fr, elongf_fnrt, target_c(fnrt_organ),target_dcdd(fnrt_organ))
+--- a/radiation/FatesNormanRadMod.F90
++++ b/radiation/FatesNormanRadMod.F90
+@@ -91,6 +91,11 @@
+ 
+     ! Locals
+     ! -----------------------------------------------------------------------------------
++    ! RHESSys host patch: the leaf-layer work arrays have nlevleaf+1 slots. The solver reads and
++    ! writes index nrad(L,ft)+1 (the level below the last leaf layer: ftweight(iv+1), tr_dir_z,
++    ! Dif_dn/Dif_up, dif_ratio, Abs_dir_z/Abs_dif_z at nrad+1), and nrad may equal nlevleaf, so with
++    ! nlevleaf slots a full column read and wrote past the arrays (NaN albedo, transmittance and
++    ! absorption for the whole patch).
+ 
+     integer  :: radtype, L, ft, j
+     integer  :: iter                                          ! Iteration index
+@@ -98,30 +103,30 @@
+     real(r8) :: sb
+     real(r8) :: error                                         ! Error check
+     real(r8) :: down_rad, up_rad                              ! Iterative solution do Dif_dn and Dif_up
+-    real(r8) :: ftweight(nclmax,maxpft,nlevleaf)
++    real(r8) :: ftweight(nclmax,maxpft,nlevleaf+1)
+     real(r8) :: k_dir(maxpft)                              ! Direct beam extinction coefficient
+-    real(r8) :: tr_dir_z(nclmax,maxpft,nlevleaf)         ! Exponential transmittance of direct beam radiation through a single layer
+-    real(r8) :: tr_dif_z(nclmax,maxpft,nlevleaf)         ! Exponential transmittance of diffuse radiation through a single layer
++    real(r8) :: tr_dir_z(nclmax,maxpft,nlevleaf+1)         ! Exponential transmittance of direct beam radiation through a single layer
++    real(r8) :: tr_dif_z(nclmax,maxpft,nlevleaf+1)         ! Exponential transmittance of diffuse radiation through a single layer
+     real(r8) :: weighted_dir_tr(nclmax)
+     real(r8) :: weighted_fsun(nclmax)
+     real(r8) :: weighted_dif_ratio(nclmax,num_swb)
+     real(r8) :: weighted_dif_down(nclmax)
+     real(r8) :: weighted_dif_up(nclmax)
+-    real(r8) :: refl_dif(nclmax,maxpft,nlevleaf,num_swb)  ! Term for diffuse radiation reflected by laye
+-    real(r8) :: tran_dif(nclmax,maxpft,nlevleaf,num_swb)  ! Term for diffuse radiation transmitted by layer
+-    real(r8) :: dif_ratio(nclmax,maxpft,nlevleaf,num_swb) ! Ratio of upward to forward diffuse fluxes
+-    real(r8) :: Dif_dn(nclmax,maxpft,nlevleaf)           ! Forward diffuse flux onto canopy layer J (W/m**2 ground area)
+-    real(r8) :: Dif_up(nclmax,maxpft,nlevleaf)           ! Upward diffuse flux above canopy layer J (W/m**2 ground area)
+-    real(r8) :: lai_change(nclmax,maxpft,nlevleaf)       ! Forward diffuse flux onto canopy layer J (W/m**2 ground area)
++    real(r8) :: refl_dif(nclmax,maxpft,nlevleaf+1,num_swb)  ! Term for diffuse radiation reflected by laye
++    real(r8) :: tran_dif(nclmax,maxpft,nlevleaf+1,num_swb)  ! Term for diffuse radiation transmitted by layer
++    real(r8) :: dif_ratio(nclmax,maxpft,nlevleaf+1,num_swb) ! Ratio of upward to forward diffuse fluxes
++    real(r8) :: Dif_dn(nclmax,maxpft,nlevleaf+1)           ! Forward diffuse flux onto canopy layer J (W/m**2 ground area)
++    real(r8) :: Dif_up(nclmax,maxpft,nlevleaf+1)           ! Upward diffuse flux above canopy layer J (W/m**2 ground area)
++    real(r8) :: lai_change(nclmax,maxpft,nlevleaf+1)       ! Forward diffuse flux onto canopy layer J (W/m**2 ground area)
+ 
+     real(r8) :: frac_lai                                ! Fraction of lai in each layer
+     real(r8) :: frac_sai                                ! Fraction of sai in each layer
+-    real(r8) :: f_abs(nclmax,maxpft,nlevleaf,num_swb)    ! Fraction of light absorbed by surfaces.
+-    real(r8) :: rho_layer(nclmax,maxpft,nlevleaf,num_swb)! Weighted verage reflectance of layer
+-    real(r8) :: tau_layer(nclmax,maxpft,nlevleaf,num_swb)! Weighted average transmittance of layer
+-    real(r8) :: f_abs_leaf(nclmax,maxpft,nlevleaf,num_swb)
+-    real(r8) :: Abs_dir_z(maxpft,nlevleaf)
+-    real(r8) :: Abs_dif_z(maxpft,nlevleaf)
++    real(r8) :: f_abs(nclmax,maxpft,nlevleaf+1,num_swb)    ! Fraction of light absorbed by surfaces.
++    real(r8) :: rho_layer(nclmax,maxpft,nlevleaf+1,num_swb)! Weighted verage reflectance of layer
++    real(r8) :: tau_layer(nclmax,maxpft,nlevleaf+1,num_swb)! Weighted average transmittance of layer
++    real(r8) :: f_abs_leaf(nclmax,maxpft,nlevleaf+1,num_swb)
++    real(r8) :: Abs_dir_z(maxpft,nlevleaf+1)
++    real(r8) :: Abs_dif_z(maxpft,nlevleaf+1)
+     real(r8) :: abs_rad(num_swb)                               !radiation absorbed by soil
+     real(r8) :: tr_soili                                      ! Radiation transmitted to the soil surface.
+     real(r8) :: tr_soild                                      ! Radiation transmitted to the soil surface.
