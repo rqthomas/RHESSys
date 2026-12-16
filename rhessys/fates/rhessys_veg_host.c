@@ -104,6 +104,9 @@ static int		host_leb = 0;		/* settings leaf_energy_balance */
 static double		leb_dt_sum = 0.0, leb_dt_min = 1.0e9, leb_dt_max = -1.0e9, leb_resid_max = 0.0,
 			leb_pass_sum = 0.0, leb_step_n = 0.0, leb_t_le = 0.0, leb_t_pm = 0.0;
 static long		leb_sd = 0;		/* site-days with the leaf energy balance */
+static int		host_grad = 0;		/* settings ground_radiation fates */
+static double		gr_top = 0.0, gr_leg = 0.0, gr_fat = 0.0;	/* area x shortwave (kJ/day): above canopy, at the ground legacy / FATES */
+static long		gr_n = 0, gr_skip = 0;	/* site-days replaced / kept legacy (no valid FATES transmittance) */
 double	compute_ra_overstory(int, double, double *, double, double, double, double *);
 static long		ld_nfall = 0, ld_nall = 0;	/* site-days whose labile N fell back to C-proportional */
 static double		ld_c3 = 0.0, ld_c = 0.0;	/* C into shielded cellulose / all C filed (x area) */
@@ -1041,6 +1044,7 @@ static void read_host_restart(const char *file)
 	    || (n != nsites)
 	    || ((sz != (int) sizeof(struct veg_out)) && (sz != (int) offsetof(struct veg_out, fire_c))
 	        && (sz != (int) offsetof(struct veg_out, n_sub))
+	        && (sz != (int) offsetof(struct veg_out, gr_tdd))
 	        && (sz != (int) offsetof(struct veg_out, n_fix)))
 	    || (fread(&mdl, sizeof(double), 1, f) != 1) || (fread(&refd, sizeof(int), 1, f) != 1)) {
 		fprintf(stderr, "FATAL ERROR: FATES host restart %s does not match this run\n", file);
@@ -1345,6 +1349,10 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		host_rootcap = host_rootdyn = command_line[0].demog_legacy_roots;
 		host_nsub = command_line[0].demog_nsub;
 		host_leb = command_line[0].demog_leb;
+		host_grad = command_line[0].demog_grad;
+		if (host_grad)
+			fprintf(stderr, "FATES host: shortwave and PAR at the ground from the FATES patch transmittances, summed "
+				"over the FATES patches of each site (settings ground_radiation fates)\n");
 		if (host_nsub > 1)
 			fprintf(stderr, "FATES host: daylight split into %d flux sub-steps with diurnal light, temperature and VPD (settings daylight_substeps)\n", host_nsub);
 		if (host_leb)
@@ -1949,6 +1957,55 @@ void veg_host_daily(struct world_object *world, struct basin_object *basin,
 }
 
 /*--------------------------------------------------------------------------*/
+/* settings ground_radiation fates: after the legacy strata have attenuated  */
+/* the light (patch_daily_F, layers above the snowpack), replace the light   */
+/* at the ground with the light above the canopy times today's FATES site    */
+/* transmittance (FATES patches summed as CLM sums them, see veg_out gr_*):  */
+/*   Kdown_direct  = Kdir_top x t_dd                                         */
+/*   Kdown_diffuse = Kdir_top x t_id + Kdif_top x t_ii                       */
+/* broadband t from the visible / near-IR values weighted by the site's      */
+/* direct and diffuse band fluxes; PAR with the visible values. The legacy   */
+/* strata's absorbed shortwave (canopy evaporation) is not changed.          */
+/*--------------------------------------------------------------------------*/
+void veg_host_ground_radiation(struct patch_object *patch, struct command_line_object *command_line,
+	double Kdir_top, double Kdif_top, double PARdir_top, double PARdif_top)
+{
+	int	site;
+	double	sd, si, tdd, tid, tii, k_old, k_new;
+	struct veg_out *o;
+	struct veg_bc *bc;
+
+	if (!host_grad || (command_line[0].demog_flag != 3))
+		return;
+	site = find_site(patch);
+	if (site == 0)
+		return;
+	o = &site_out[site - 1];
+	bc = &site_bc[site - 1];
+	if (o[0].gr_ok < 0.5) {
+		gr_skip++;
+		return;
+	}
+	sd = bc[0].solad[0] + bc[0].solad[1];
+	si = bc[0].solai[0] + bc[0].solai[1];
+	tdd = (sd > 0.0) ? (bc[0].solad[0] * o[0].gr_tdd[0] + bc[0].solad[1] * o[0].gr_tdd[1]) / sd : o[0].gr_tdd[0];
+	tid = (sd > 0.0) ? (bc[0].solad[0] * o[0].gr_tid[0] + bc[0].solad[1] * o[0].gr_tid[1]) / sd : o[0].gr_tid[0];
+	tii = (si > 0.0) ? (bc[0].solai[0] * o[0].gr_tii[0] + bc[0].solai[1] * o[0].gr_tii[1]) / si : o[0].gr_tii[0];
+	k_old = patch[0].Kdown_direct + patch[0].Kdown_diffuse;
+	patch[0].Kdown_direct = Kdir_top * tdd;
+	patch[0].Kdown_diffuse = Kdir_top * tid + Kdif_top * tii;
+	if ((PARdir_top >= 0.0) && (PARdif_top >= 0.0)) {
+		patch[0].PAR_direct = PARdir_top * o[0].gr_tdd[0];
+		patch[0].PAR_diffuse = PARdir_top * o[0].gr_tid[0] + PARdif_top * o[0].gr_tii[0];
+	}
+	k_new = patch[0].Kdown_direct + patch[0].Kdown_diffuse;
+	gr_n++;
+	gr_top += patch[0].area * (Kdir_top + Kdif_top);
+	gr_leg += patch[0].area * k_old;
+	gr_fat += patch[0].area * k_new;
+}
+
+/*--------------------------------------------------------------------------*/
 /* FATES transpiration: RHESSys penman_monteith (as the legacy canopy uses)  */
 /* with the FATES daylight canopy conductance (incl. leaf boundary layer)    */
 /* and FATES canopy-absorbed shortwave, plus the overstory stratum's net     */
@@ -2233,6 +2290,11 @@ void veg_host_finish(struct command_line_object *command_line)
 			"dN %.6f recv %.6f litterN %.6f | FATES record uptake %.6f frag %.6f gN/m2; "
 			"max |dN - FATES record| %.3e kgN/m2\n", nb_big, nb_max_patch, nb_max_d, nb_max_recv,
 			nb_max_lit, nb_max_mbup, nb_max_mbfrag, nb_max_vs_fates);
+	if (host_grad)
+		fprintf(stderr, "FATES host ground radiation: %ld site-days from the FATES patches (%ld kept legacy: no valid "
+			"FATES transmittance); shortwave reaching the ground %.4f of that above the canopy (legacy strata "
+			"would give %.4f)\n", gr_n, gr_skip, gr_top > 0.0 ? gr_fat / gr_top : 0.0,
+			gr_top > 0.0 ? gr_leg / gr_top : 0.0);
 	if (leb_sd > 0)
 		fprintf(stderr, "FATES host leaf energy balance: %ld site-days; daylight leaf - air temperature mean %.3f K "
 			"(site-day range %.3f to %.3f); max |S + L - H - LE| %.3e W/m2; %.2f photosynthesis passes per "

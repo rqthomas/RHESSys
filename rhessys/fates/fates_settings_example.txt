@@ -14,3 +14,4 @@ suppress            1000 30 2 pine_white:0.1 tulip:0.2 locust:0.2       # g_crit
 mort_disturb        0 88,91,95,96                                         # fates_mort_disturb_frac for these patch IDs; repeatable
 # daylight_substeps   6        # FATES daylight flux steps (1-12; default 1 = one daylight-mean step)
 # leaf_energy_balance on       # leaf temperature from the canopy energy balance (default off)
+# ground_radiation    fates    # shortwave at the ground from the FATES patches (default legacy)

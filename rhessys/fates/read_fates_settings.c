@@ -22,6 +22,7 @@
 /*	mort_disturb        <frac 0-1> <patch ID,patch ID,...>	*/
 /*	daylight_substeps   <n, 1-12>				*/
 /*	leaf_energy_balance on | off				*/
+/*	ground_radiation    legacy | fates			*/
 /*								*/
 /*	PFTs are named as in fates_pftname of the FATES		*/
 /*	parameter file; an unknown name stops the run.		*/
@@ -118,7 +119,7 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 	char line[4096], *kw, *tok, *save;
 	char names[FS_MAXPFT][FS_NAMELEN];
 	int npft, seen_regen = 0, seen_dayl = 0, seen_disp = 0, seen_minn = 0, seen_l2fr = 0, seen_browse = 0, seen_supp = 0,
-	    seen_nsub = 0, seen_leb = 0;
+	    seen_nsub = 0, seen_leb = 0, seen_grad = 0;
 
 	strncpy(fs_file, filename, FILEPATH_LEN - 1);
 	fs_file[FILEPATH_LEN - 1] = '\0';
@@ -220,6 +221,13 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 			if ((tok != NULL) && (strcmp(tok, "on") == 0)) cl->demog_leb = 1;
 			else if ((tok != NULL) && (strcmp(tok, "off") == 0)) cl->demog_leb = 0;
 			else fs_fatal("leaf_energy_balance must be on or off", tok);
+		}
+		else if (strcmp(kw, "ground_radiation") == 0) {
+			if (seen_grad++) fs_fatal("keyword given twice", kw);
+			tok = strtok_r(NULL, " \t\r\n", &save);
+			if ((tok != NULL) && (strcmp(tok, "fates") == 0)) cl->demog_grad = 1;
+			else if ((tok != NULL) && (strcmp(tok, "legacy") == 0)) cl->demog_grad = 0;
+			else fs_fatal("ground_radiation must be legacy or fates", tok);
 		}
 		else
 			fs_fatal("unknown keyword", kw);

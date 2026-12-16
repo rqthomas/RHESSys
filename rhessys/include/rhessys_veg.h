@@ -191,6 +191,14 @@ struct veg_out {
 	double	sub_gc[VEG_NSUB_MAX], sub_swabs[VEG_NSUB_MAX], sub_t[VEG_NSUB_MAX], sub_vpd[VEG_NSUB_MAX];
 	double	sub_le[VEG_NSUB_MAX], sub_tleaf[VEG_NSUB_MAX];
 	double	leb_resid, leb_passes, leb_dt;
+	/* settings ground_radiation fates: today's daylight transmittance of the site canopy to the
+	   ground per band (1 = visible, 2 = near-IR), summed over the FATES patches as CLM sums its
+	   FATES patches (crown-covered fraction x FATES ftdd/ftid/ftii, plus the crown-free remainder
+	   at full transmittance); dd = direct beam arriving as direct, id = direct arriving as
+	   diffuse, ii = diffuse arriving as diffuse. With sub-steps: incident-flux-weighted means.
+	   gr_ok = 1 when the values are valid (daylight, finite) */
+	double	gr_tdd[VEG_NSWB], gr_tid[VEG_NSWB], gr_tii[VEG_NSWB];
+	double	gr_ok;
 };
 
 /* Model time (FATES SetFatesTime); day_of_year is 1-based (1 = 1 Jan) as in CLM. */
@@ -355,6 +363,10 @@ void veg_host_init(struct world_object *, struct command_line_object *);
 void veg_host_daily(struct world_object *, struct basin_object *,
 		    struct zone_object *, struct patch_object *,
 		    struct command_line_object *, struct date);
+/* settings ground_radiation fates: shortwave and PAR at the ground from the FATES patch
+   transmittances, given the light above the canopy (after the legacy strata, before the snowpack) */
+void veg_host_ground_radiation(struct patch_object *, struct command_line_object *,
+	double Kdir_top, double Kdif_top, double PARdir_top, double PARdif_top);
 void veg_host_transpiration(struct zone_object *, struct patch_object *,
 		    struct command_line_object *);
 void veg_host_daily_end(struct zone_object *, struct patch_object *,

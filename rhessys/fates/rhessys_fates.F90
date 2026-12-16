@@ -136,6 +136,9 @@ module rhessys_fates
       real(c_double) :: sub_gc(VEG_NSUB_MAX), sub_swabs(VEG_NSUB_MAX), sub_t(VEG_NSUB_MAX), sub_vpd(VEG_NSUB_MAX)
       real(c_double) :: sub_le(VEG_NSUB_MAX), sub_tleaf(VEG_NSUB_MAX)
       real(c_double) :: leb_resid, leb_passes, leb_dt
+      ! settings ground_radiation (see struct veg_out)
+      real(c_double) :: gr_tdd(VEG_NSWB), gr_tid(VEG_NSWB), gr_tii(VEG_NSWB)
+      real(c_double) :: gr_ok
    end type veg_out_t
 
    type, bind(C) :: veg_time_t
@@ -582,15 +585,17 @@ end subroutine rhessys_veg_coldstart
 ! daylight radiation / conductance / btran values left by the last sub-step.
 !-------------------------------------------------------------------------------
 subroutine sample_site(s, out, with_fluxes)
+   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
    integer,         intent(in)    :: s
    type(veg_out_t), intent(inout) :: out
    logical,         intent(in)    :: with_fluxes
    type(fates_patch_type),  pointer :: cpatch
    type(fates_cohort_type), pointer :: ccohort
    integer  :: ifp, ib
-   real(r8) :: w, rb
+   real(r8) :: w, rb, wsum
 
    real(r8) :: tot, bio, lit, seed, wl, wl_evg, rc
+   wsum = 0.0_r8
    wl = 0.0_r8; wl_evg = 0.0_r8
    out%rootc_m2 = 0.0_r8
    out%npatches = 0; out%ncohorts = 0
@@ -598,6 +603,7 @@ subroutine sample_site(s, out, with_fluxes)
    if (with_fluxes) then
       out%laisun = 0; out%laisha = 0; out%rssun = 0; out%rssha = 0
       out%gc_canopy = 0; out%swabs_canopy = 0; out%btran = 0
+      out%gr_tdd(:) = 0; out%gr_tid(:) = 0; out%gr_tii(:) = 0; out%gr_ok = 0
    end if
    call SiteMassStock(fates%sites(s), 1, tot, bio, lit, seed)      ! element 1 = carbon
    out%biomass_c = bio * area_inv
@@ -649,12 +655,27 @@ subroutine sample_site(s, out, with_fluxes)
                      bi%solai_parb(ifp,ib) * bo%fabi_parb(ifp,ib))
             end do
             out%btran = out%btran + cpatch%area * area_inv * bo%btran_pa(ifp)
+            ! ground transmittance, crown-covered part of this FATES patch
+            wsum = wsum + w
+            do ib = 1, VEG_NSWB
+               out%gr_tdd(ib) = out%gr_tdd(ib) + w * bo%ftdd_parb(ifp,ib)
+               out%gr_tid(ib) = out%gr_tid(ib) + w * bo%ftid_parb(ifp,ib)
+               out%gr_tii(ib) = out%gr_tii(ib) + w * bo%ftii_parb(ifp,ib)
+            end do
          end if
          cpatch => cpatch%younger
       end do
    end associate
    out%lai_evg_frac = 0.0_r8
    if (wl > 0.0_r8) out%lai_evg_frac = wl_evg / wl
+   if (with_fluxes) then
+      ! the crown-free remainder of the site (CLM's bare-ground column) at full transmittance
+      out%gr_tdd(:) = out%gr_tdd(:) + max(1.0_r8 - wsum, 0.0_r8)
+      out%gr_tii(:) = out%gr_tii(:) + max(1.0_r8 - wsum, 0.0_r8)
+      out%gr_ok = 0.0_r8
+      if (fates%bc_in(s)%coszen > 0.0_r8 .and. all(ieee_is_finite(out%gr_tdd)) .and. &
+          all(ieee_is_finite(out%gr_tid)) .and. all(ieee_is_finite(out%gr_tii))) out%gr_ok = 1.0_r8
+   end if
 end subroutine sample_site
 
 !-------------------------------------------------------------------------------
@@ -880,6 +901,7 @@ subroutine daylight_steps(s, bc, dt_day, out)
    real(r8) :: hsun, ha, cz(VEG_NSUB_MAX), tk(VEG_NSUB_MAX), czm, tm, dt, gpp, resp_m
    real(r8) :: es_k, ea_k, tl, tnew, dprev, emv, gc, sw, le, resid, lam
    real(r8) :: gpp_sum, rm_sum, gc_sum, sw_sum
+   real(r8) :: g_dd(VEG_NSWB), g_id(VEG_NSWB), g_ii(VEG_NSWB), g_d(VEG_NSWB), g_i(VEG_NSWB), g_ok
    logical  :: leb, leb_step
 
    n = min(max(nint(bc%n_sub), 1), VEG_NSUB_MAX)
@@ -901,6 +923,7 @@ subroutine daylight_steps(s, bc, dt_day, out)
    czm = sum(cz(1:n)) / real(n, r8)
    emv = 1.0_r8 - exp(-(out%tlai + out%tsai))
    gpp_sum = 0.0_r8; rm_sum = 0.0_r8; gc_sum = 0.0_r8; sw_sum = 0.0_r8
+   g_dd = 0.0_r8; g_id = 0.0_r8; g_ii = 0.0_r8; g_d = 0.0_r8; g_i = 0.0_r8; g_ok = 1.0_r8
    do k = 1, n
       es_k = esat_of(tk(k))
       ea_k = min(bc%eair, es_k)
@@ -970,7 +993,25 @@ subroutine daylight_steps(s, bc, dt_day, out)
       out%leb_dt = out%leb_dt + (tl - tk(k)) / real(n, r8)
       gc_sum = gc_sum + out%gc_canopy
       sw_sum = sw_sum + out%swabs_canopy
+      ! ground transmittance of this step, weighted by the step's incident flux
+      g_ok = min(g_ok, out%gr_ok)
+      do ib = 1, VEG_NSWB
+         g_dd(ib) = g_dd(ib) + bc%solad(ib) * cz(k) / max(czm, 1.0e-9_r8) * out%gr_tdd(ib)
+         g_id(ib) = g_id(ib) + bc%solad(ib) * cz(k) / max(czm, 1.0e-9_r8) * out%gr_tid(ib)
+         g_ii(ib) = g_ii(ib) + bc%solai(ib) * cz(k) / max(czm, 1.0e-9_r8) * out%gr_tii(ib)
+         g_d(ib)  = g_d(ib)  + bc%solad(ib) * cz(k) / max(czm, 1.0e-9_r8)
+         g_i(ib)  = g_i(ib)  + bc%solai(ib) * cz(k) / max(czm, 1.0e-9_r8)
+      end do
    end do
+   if (n > 1) then
+      do ib = 1, VEG_NSWB
+         if (g_d(ib) > 0.0_r8) then
+            out%gr_tdd(ib) = g_dd(ib) / g_d(ib); out%gr_tid(ib) = g_id(ib) / g_d(ib)
+         end if
+         if (g_i(ib) > 0.0_r8) out%gr_tii(ib) = g_ii(ib) / g_i(ib)
+      end do
+      out%gr_ok = g_ok
+   end if
    out%n_sub = real(n, r8)
    out%gc_canopy    = gc_sum / real(n, r8)
    out%swabs_canopy = sw_sum / real(n, r8)

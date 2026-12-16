@@ -443,6 +443,8 @@ void		patch_daily_F(
 	double	pond_height;
 	double tmpwind;
 	double Kup_direct_snow, Kup_diffuse_snow;
+	double	Kdir_top, Kdif_top, PARdir_top, PARdif_top;	/* settings ground_radiation fates */
+	int	n_layers_above;
 	double Kdown_direct_covered, Kdown_diffuse_covered, Kdown_direct_exposed, Kdown_diffuse_exposed;
 	double Kup_direct_snow_covered, Kup_diffuse_snow_covered, Kup_direct_snow_exposed, Kup_diffuse_snow_exposed;
 	double PAR_direct_covered, PAR_diffuse_covered, PAR_direct_exposed, PAR_diffuse_exposed;
@@ -761,6 +763,14 @@ void		patch_daily_F(
 
 
 	/*--------------------------------------------------------------*/
+	/* FATES (settings ground_radiation fates): light above the canopy */
+	/*--------------------------------------------------------------*/
+	Kdir_top = patch[0].Kdown_direct;
+	Kdif_top = patch[0].Kdown_diffuse;
+	PARdir_top = patch[0].PAR_direct;
+	PARdif_top = patch[0].PAR_diffuse;
+	n_layers_above = 0;
+	/*--------------------------------------------------------------*/
 	/* Layers above snowpack and pond */
 	/*--------------------------------------------------------------*/
 	for ( layer=0 ; layer<patch[0].num_layers; layer++ ){
@@ -769,6 +779,7 @@ void		patch_daily_F(
 
 		if ( (patch[0].layers[layer].height > patch[0].snowpack.height) &&
 			(patch[0].layers[layer].height > pond_height) ){
+			n_layers_above++;
 			if ( command_line[0].verbose_flag == -5 ){
 				printf("\n     ABOVE SNOWPACK AND POND");
 			}
@@ -855,6 +866,14 @@ void		patch_daily_F(
 		}
 	}
 
+	/*--------------------------------------------------------------*/
+	/*	FATES (settings ground_radiation fates): light at the ground	*/
+	/*	from the FATES patch transmittances, when every canopy layer	*/
+	/*	is above the snowpack and pond (else the legacy layers below	*/
+	/*	would attenuate it again)					*/
+	/*--------------------------------------------------------------*/
+	if (command_line[0].demog_flag && command_line[0].demog_grad && (n_layers_above == patch[0].num_layers))
+		veg_host_ground_radiation(patch, command_line, Kdir_top, Kdif_top, PARdir_top, PARdif_top);
 	/*--------------------------------------------------------------*/
 	/*	Compute patch level long wave radiation processes.			*/
 	/*--------------------------------------------------------------*/
