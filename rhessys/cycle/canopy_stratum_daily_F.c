@@ -25,6 +25,7 @@
 #include "rhessys.h"
 #include "phys_constants.h"
 #include "functions.h"
+#include "rhessys_veg.h"	/* FATES host: settings canopy_radiation_water */
 
 void	canopy_stratum_daily_F(
 							   struct	world_object		      *world,
@@ -285,6 +286,7 @@ void	canopy_stratum_daily_F(
 	double	rain_throughfall;
 	double	NO3_throughfall;
 	double	NO3_stored;
+	double	gap_fraction_saved;	/* settings canopy_radiation_water fates */
 	double	rnet_evap;
 	double  rnet_evap_night;
 	double  rnet_evap_day;
@@ -429,6 +431,14 @@ void	canopy_stratum_daily_F(
 	ustar = patch[0].ustar;
 
 	lhvap = (2.5023e6 - 2430.54 * zone[0].metv.tday)/1000.0; /* KJ/kg H2O */
+	/*--------------------------------------------------------------*/
+	/* FATES (settings canopy_radiation_water fates): interception and	*/
+	/* the legacy radiation see the FATES crown-free fraction as the	*/
+	/* gap fraction today (restored at the end of this routine)	*/
+	/*--------------------------------------------------------------*/
+	gap_fraction_saved = stratum[0].gap_fraction;
+	if (command_line[0].demog_flag && command_line[0].demog_canopy)
+		stratum[0].gap_fraction = veg_host_canopy_gap(patch, command_line, stratum[0].gap_fraction);
 
 	double daylength = zone[0].metv.dayl;
 	double nightlength = SECONDS_PER_DAY - daylength;
@@ -640,6 +650,12 @@ void	canopy_stratum_daily_F(
 		PAR_reflectance);
 
 
+	/*--------------------------------------------------------------*/
+	/* FATES (settings canopy_radiation_water fates): absorbed	*/
+	/* shortwave = this stratum's PAI share of the FATES canopy	*/
+	/*--------------------------------------------------------------*/
+	if (command_line[0].demog_flag && command_line[0].demog_canopy)
+		veg_host_canopy_kstar(patch, command_line, stratum);
 	/*--------------------------------------------------------------*/
 	/*  Calculate net longwave.										*/
 	/*--------------------------------------------------------------*/
@@ -2103,5 +2119,6 @@ void	canopy_stratum_daily_F(
 	/* Cleanup note: total_incoming_PAR and windcan are retained for diagnostics and intentionally unused. */
 	(void)total_incoming_PAR;
 	(void)windcan;
+	stratum[0].gap_fraction = gap_fraction_saved;
 	return;
 } /*end canopy_stratum_daily_F.c*/

@@ -199,6 +199,12 @@ struct veg_out {
 	   gr_ok = 1 when the values are valid (daylight, finite) */
 	double	gr_tdd[VEG_NSWB], gr_tid[VEG_NSWB], gr_tii[VEG_NSWB];
 	double	gr_ok;
+	/* settings canopy_radiation_water fates: crown-covered fraction of the site (sum over FATES
+	   patches of canopy_fraction_pa) and the shortwave absorbed by the FATES canopy per unit
+	   incident direct / diffuse flux, per band, summed over the FATES patches (crown-covered
+	   fraction x fabd / fabi); with sub-steps incident-flux-weighted daylight means */
+	double	cr_cover;
+	double	cr_fabd[VEG_NSWB], cr_fabi[VEG_NSWB];
 };
 
 /* Model time (FATES SetFatesTime); day_of_year is 1-based (1 = 1 Jan) as in CLM. */
@@ -367,6 +373,13 @@ void veg_host_daily(struct world_object *, struct basin_object *,
    transmittances, given the light above the canopy (after the legacy strata, before the snowpack) */
 void veg_host_ground_radiation(struct patch_object *, struct command_line_object *,
 	double Kdir_top, double Kdif_top, double PARdir_top, double PARdif_top);
+/* settings canopy_radiation_water fates (FATES sites, mode 3): light above the canopy (patch_daily_F,
+   before the layer loop); interception gap fraction = FATES crown-free fraction (canopy_stratum_daily_F
+   entry; returns the gap fraction to use); stratum absorbed shortwave = its PAI share of the FATES
+   canopy absorption (canopy_stratum_daily_F, after the legacy shortwave) */
+void veg_host_canopy_top(struct patch_object *, struct command_line_object *, double Kdir_top, double Kdif_top);
+double veg_host_canopy_gap(struct patch_object *, struct command_line_object *, double gap_fraction);
+void veg_host_canopy_kstar(struct patch_object *, struct command_line_object *, struct canopy_strata_object *);
 void veg_host_transpiration(struct zone_object *, struct patch_object *,
 		    struct command_line_object *);
 void veg_host_daily_end(struct zone_object *, struct patch_object *,

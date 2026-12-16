@@ -15,3 +15,4 @@ mort_disturb        0 88,91,95,96                                         # fate
 # daylight_substeps   6        # FATES daylight flux steps (1-12; default 1 = one daylight-mean step)
 # leaf_energy_balance on       # leaf temperature from the canopy energy balance (default off)
 # ground_radiation    fates    # shortwave at the ground from the FATES patches (default legacy)
+# canopy_radiation_water fates  # canopy shortwave absorption and interception from the FATES patches (needs ground_radiation fates)

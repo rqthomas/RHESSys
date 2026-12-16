@@ -107,6 +107,10 @@ static long		leb_sd = 0;		/* site-days with the leaf energy balance */
 static int		host_grad = 0;		/* settings ground_radiation fates */
 static double		gr_top = 0.0, gr_leg = 0.0, gr_fat = 0.0;	/* area x shortwave (kJ/day): above canopy, at the ground legacy / FATES */
 static long		gr_n = 0, gr_skip = 0;	/* site-days replaced / kept legacy (no valid FATES transmittance) */
+static int		host_canopy = 0;	/* settings canopy_radiation_water fates */
+static double		(*site_ktop)[3] = NULL;	/* per site today: direct, diffuse light above the canopy (kJ/m2/day), valid flag */
+static double		cn_leg = 0.0, cn_fat = 0.0, cn_top = 0.0, cn_cov = 0.0, cn_area = 0.0;	/* diagnostics (area x kJ/day; area x cover) */
+static long		cn_n = 0;
 double	compute_ra_overstory(int, double, double *, double, double, double, double *);
 static long		ld_nfall = 0, ld_nall = 0;	/* site-days whose labile N fell back to C-proportional */
 static double		ld_c3 = 0.0, ld_c = 0.0;	/* C into shielded cellulose / all C filed (x area) */
@@ -1045,6 +1049,7 @@ static void read_host_restart(const char *file)
 	    || ((sz != (int) sizeof(struct veg_out)) && (sz != (int) offsetof(struct veg_out, fire_c))
 	        && (sz != (int) offsetof(struct veg_out, n_sub))
 	        && (sz != (int) offsetof(struct veg_out, gr_tdd))
+	        && (sz != (int) offsetof(struct veg_out, cr_cover))
 	        && (sz != (int) offsetof(struct veg_out, n_fix)))
 	    || (fread(&mdl, sizeof(double), 1, f) != 1) || (fread(&refd, sizeof(int), 1, f) != 1)) {
 		fprintf(stderr, "FATAL ERROR: FATES host restart %s does not match this run\n", file);
@@ -1259,11 +1264,12 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 	site_zone = calloc(nsites, sizeof(*site_zone));
 	site_basin = calloc(nsites, sizeof(*site_basin));
 	site_bc = (struct veg_bc *) calloc(nsites, sizeof(struct veg_bc));
+	site_ktop = calloc(nsites, sizeof(*site_ktop));
 	site_nbad = (int *) calloc(nsites, sizeof(int));
 	ev_rem = calloc(nsites, sizeof(*ev_rem));
 	ev_kill = calloc(nsites, sizeof(*ev_kill));
 	ev_has = calloc(nsites, sizeof(*ev_has));
-	if ((site_patch == NULL) || (site_zone == NULL) || (site_basin == NULL) || (site_bc == NULL)
+	if ((site_patch == NULL) || (site_zone == NULL) || (site_basin == NULL) || (site_bc == NULL) || (site_ktop == NULL)
 	    || (site_nbad == NULL) || (ev_rem == NULL) || (ev_kill == NULL) || (ev_has == NULL)) {
 		fprintf(stderr, "FATAL ERROR: veg_host_init: out of memory\n");
 		exit(EXIT_FAILURE);
@@ -1350,6 +1356,11 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		host_nsub = command_line[0].demog_nsub;
 		host_leb = command_line[0].demog_leb;
 		host_grad = command_line[0].demog_grad;
+		host_canopy = command_line[0].demog_canopy;
+		if (host_canopy)
+			fprintf(stderr, "FATES host: canopy shortwave absorption and rain/snow interception from the FATES patches: "
+				"strata absorb their PAI share of the FATES canopy absorption, rain and snow on the crown-free part "
+				"of each site fall through (settings canopy_radiation_water fates)\n");
 		if (host_grad)
 			fprintf(stderr, "FATES host: shortwave and PAR at the ground from the FATES patch transmittances, summed "
 				"over the FATES patches of each site (settings ground_radiation fates)\n");
@@ -2006,6 +2017,104 @@ void veg_host_ground_radiation(struct patch_object *patch, struct command_line_o
 }
 
 /*--------------------------------------------------------------------------*/
+/* settings canopy_radiation_water fates (needs ground_radiation fates).     */
+/* The terms of the canopy that differ between FATES patches are taken from  */
+/* the FATES patches each day, summed over the site as CLM sums its patches: */
+/*  - shortwave absorbed by the canopy = Kdir_top x fabd + Kdif_top x fabi   */
+/*    (crown-covered fraction x FATES fabd/fabi, summed over the patches;    */
+/*    broadband from the site's band fluxes). Each vegetated stratum gets    */
+/*    its PAI share: Kstar_i = PAI_i x K_abs / sum_j(cover_j x PAI_j), per    */
+/*    m2 of stratum cover. Canopy evaporation, sublimation and the legacy    */
+/*    transpiration demand use it. Reflection = what neither the canopy nor  */
+/*    the ground (ground_radiation) takes.                                  */
+/*  - interception: rain and snow on the crown-free part of the site fall    */
+/*    through: each stratum's gap fraction is 1 - crown cover / sum(cover).  */
+/*    The legacy storage capacity (specific capacity x PAI) is linear in     */
+/*    PAI, so its site sum is already the FATES-patch sum. The canopy water  */
+/*    store stays per stratum (FATES patches split and fuse every day).      */
+/*--------------------------------------------------------------------------*/
+void veg_host_canopy_top(struct patch_object *patch, struct command_line_object *command_line,
+	double Kdir_top, double Kdif_top)
+{
+	int site;
+	if (!host_canopy || (command_line[0].demog_flag != 3))
+		return;
+	if ((site = find_site(patch)) == 0)
+		return;
+	site_ktop[site - 1][0] = Kdir_top;
+	site_ktop[site - 1][1] = Kdif_top;
+	site_ktop[site - 1][2] = (site_out[site - 1].gr_ok > 0.5) ? 1.0 : 0.0;
+}
+
+double veg_host_canopy_gap(struct patch_object *patch, struct command_line_object *command_line,
+	double gap_fraction)
+{
+	int i, site;
+	double cov = 0.0;
+	struct canopy_strata_object *st;
+	if (!host_canopy || (command_line[0].demog_flag != 3))
+		return(gap_fraction);
+	if ((site = find_site(patch)) == 0)
+		return(gap_fraction);
+	for (i = 0; i < patch[0].num_canopy_strata; i++) {
+		st = patch[0].canopy_strata[i];
+		if (st[0].defaults[0][0].epc.veg_type != NON_VEG)
+			cov += st[0].cover_fraction;
+	}
+	if (cov <= ZERO)
+		return(gap_fraction);
+	return(1.0 - min(site_out[site - 1].cr_cover / cov, 1.0));
+}
+
+void veg_host_canopy_kstar(struct patch_object *patch, struct command_line_object *command_line,
+	struct canopy_strata_object *stratum)
+{
+	int i, site;
+	double sd, si, fabd, fabi, cpai = 0.0, kabs_d, kabs_i, old;
+	struct canopy_strata_object *st;
+	struct veg_out *o;
+	struct veg_bc *bc;
+	if (!host_canopy || (command_line[0].demog_flag != 3))
+		return;
+	if (stratum[0].defaults[0][0].epc.veg_type == NON_VEG)
+		return;
+	if ((site = find_site(patch)) == 0)
+		return;
+	if (site_ktop[site - 1][2] < 0.5)
+		return;			/* no valid FATES radiation today: legacy absorption */
+	o = &site_out[site - 1];
+	bc = &site_bc[site - 1];
+	for (i = 0; i < patch[0].num_canopy_strata; i++) {
+		st = patch[0].canopy_strata[i];
+		if (st[0].defaults[0][0].epc.veg_type != NON_VEG)
+			cpai += st[0].cover_fraction * st[0].epv.proj_pai;
+	}
+	sd = bc[0].solad[0] + bc[0].solad[1];
+	si = bc[0].solai[0] + bc[0].solai[1];
+	fabd = (sd > 0.0) ? (bc[0].solad[0] * o[0].cr_fabd[0] + bc[0].solad[1] * o[0].cr_fabd[1]) / sd : o[0].cr_fabd[0];
+	fabi = (si > 0.0) ? (bc[0].solai[0] * o[0].cr_fabi[0] + bc[0].solai[1] * o[0].cr_fabi[1]) / si : o[0].cr_fabi[0];
+	kabs_d = site_ktop[site - 1][0] * fabd;
+	kabs_i = site_ktop[site - 1][1] * fabi;
+	old = stratum[0].cover_fraction * (stratum[0].Kstar_direct + stratum[0].Kstar_diffuse);
+	if (cpai > ZERO) {
+		stratum[0].Kstar_direct = stratum[0].epv.proj_pai * kabs_d / cpai;
+		stratum[0].Kstar_diffuse = stratum[0].epv.proj_pai * kabs_i / cpai;
+	}
+	else {
+		stratum[0].Kstar_direct = 0.0;
+		stratum[0].Kstar_diffuse = 0.0;
+	}
+	cn_leg += patch[0].area * old;
+	cn_fat += patch[0].area * stratum[0].cover_fraction * (stratum[0].Kstar_direct + stratum[0].Kstar_diffuse);
+	if (stratum == overstory(patch)) {	/* once per site-day */
+		cn_n++;
+		cn_top += patch[0].area * (site_ktop[site - 1][0] + site_ktop[site - 1][1]);
+		cn_cov += patch[0].area * o[0].cr_cover;
+		cn_area += patch[0].area;
+	}
+}
+
+/*--------------------------------------------------------------------------*/
 /* FATES transpiration: RHESSys penman_monteith (as the legacy canopy uses)  */
 /* with the FATES daylight canopy conductance (incl. leaf boundary layer)    */
 /* and FATES canopy-absorbed shortwave, plus the overstory stratum's net     */
@@ -2290,6 +2399,11 @@ void veg_host_finish(struct command_line_object *command_line)
 			"dN %.6f recv %.6f litterN %.6f | FATES record uptake %.6f frag %.6f gN/m2; "
 			"max |dN - FATES record| %.3e kgN/m2\n", nb_big, nb_max_patch, nb_max_d, nb_max_recv,
 			nb_max_lit, nb_max_mbup, nb_max_mbfrag, nb_max_vs_fates);
+	if (host_canopy)
+		fprintf(stderr, "FATES host canopy radiation and water: %ld site-days; shortwave absorbed by the canopy %.4f of "
+			"that above it (legacy strata would give %.4f); mean FATES crown cover (interception) %.4f\n",
+			cn_n, cn_top > 0.0 ? cn_fat / cn_top : 0.0, cn_top > 0.0 ? cn_leg / cn_top : 0.0,
+			cn_area > 0.0 ? cn_cov / cn_area : 0.0);
 	if (host_grad)
 		fprintf(stderr, "FATES host ground radiation: %ld site-days from the FATES patches (%ld kept legacy: no valid "
 			"FATES transmittance); shortwave reaching the ground %.4f of that above the canopy (legacy strata "

@@ -2526,6 +2526,7 @@ struct  command_line_object
         double          demog_l2fr_max;                   /* > 0: cap on FATES's dynamic leaf-to-fineroot ratio (settings l2fr_max) */
         int             demog_nsub;                       /* FATES daylight flux sub-steps, 1-12 (settings daylight_substeps; 1 = one daylight-mean step) */
         int             demog_leb;                        /* 1 = leaf temperature from a canopy energy balance (settings leaf_energy_balance) */
+        int             demog_canopy;                     /* 1 = canopy shortwave absorption and interception from the FATES patches (settings canopy_radiation_water fates) */
         int             demog_grad;                       /* 1 = ground shortwave from the FATES patch transmittances (settings ground_radiation fates) */
         int             demog_disperse;                   /* 1 = seed dispersal between neighbouring FATES sites (settings disperse_cell <cell m>) */
         double          demog_disperse_cell;              /* m per flow-table coordinate unit (DEM cell size) */

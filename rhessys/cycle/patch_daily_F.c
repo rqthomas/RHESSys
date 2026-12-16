@@ -770,6 +770,8 @@ void		patch_daily_F(
 	PARdir_top = patch[0].PAR_direct;
 	PARdif_top = patch[0].PAR_diffuse;
 	n_layers_above = 0;
+	if (command_line[0].demog_flag && command_line[0].demog_canopy)
+		veg_host_canopy_top(patch, command_line, Kdir_top, Kdif_top);
 	/*--------------------------------------------------------------*/
 	/* Layers above snowpack and pond */
 	/*--------------------------------------------------------------*/

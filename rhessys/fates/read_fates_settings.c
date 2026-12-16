@@ -23,6 +23,8 @@
 /*	daylight_substeps   <n, 1-12>				*/
 /*	leaf_energy_balance on | off				*/
 /*	ground_radiation    legacy | fates			*/
+/*	canopy_radiation_water legacy | fates (needs		*/
+/*	                    ground_radiation fates)		*/
 /*								*/
 /*	PFTs are named as in fates_pftname of the FATES		*/
 /*	parameter file; an unknown name stops the run.		*/
@@ -119,7 +121,7 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 	char line[4096], *kw, *tok, *save;
 	char names[FS_MAXPFT][FS_NAMELEN];
 	int npft, seen_regen = 0, seen_dayl = 0, seen_disp = 0, seen_minn = 0, seen_l2fr = 0, seen_browse = 0, seen_supp = 0,
-	    seen_nsub = 0, seen_leb = 0, seen_grad = 0;
+	    seen_nsub = 0, seen_leb = 0, seen_grad = 0, seen_can = 0;
 
 	strncpy(fs_file, filename, FILEPATH_LEN - 1);
 	fs_file[FILEPATH_LEN - 1] = '\0';
@@ -229,6 +231,13 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 			else if ((tok != NULL) && (strcmp(tok, "legacy") == 0)) cl->demog_grad = 0;
 			else fs_fatal("ground_radiation must be legacy or fates", tok);
 		}
+		else if (strcmp(kw, "canopy_radiation_water") == 0) {
+			if (seen_can++) fs_fatal("keyword given twice", kw);
+			tok = strtok_r(NULL, " \t\r\n", &save);
+			if ((tok != NULL) && (strcmp(tok, "fates") == 0)) cl->demog_canopy = 1;
+			else if ((tok != NULL) && (strcmp(tok, "legacy") == 0)) cl->demog_canopy = 0;
+			else fs_fatal("canopy_radiation_water must be legacy or fates", tok);
+		}
 		else
 			fs_fatal("unknown keyword", kw);
 
@@ -236,5 +245,10 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 			fs_fatal("unexpected extra value", tok);
 	}
 	fclose(f);
+	if (cl->demog_canopy && !cl->demog_grad) {
+		fprintf(stderr, "FATAL ERROR: FATES settings file %s: canopy_radiation_water fates needs ground_radiation fates "
+			"(canopy and ground share the FATES light budget)\n", filename);
+		exit(EXIT_FAILURE);
+	}
 	return;
 } /*end read_fates_settings*/
