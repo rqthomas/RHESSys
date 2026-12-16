@@ -226,6 +226,18 @@ module rhessys_fates
    ! per-patch inventories: inventory index (0-based) of each site, cold start only
    integer, allocatable, save :: inv_idx(:)
 
+   ! -demog_inv_legacy: the inventory stands are matched to the legacy vegetation of each site at the
+   ! cold start (see legacy_match). Per site (kg/m2 of the RHESSys patch): leg_off 1 = the legacy
+   ! deciduous leaves are off on the start date; leg_in(1) wood C (live + dead stem and coarse root),
+   ! (2) peak leaf C (leaf + leaf store + leaf transfer), (3) non-structural C (cpool, all store and
+   ! transfer pools, growth-respiration store/transfer), (4) non-structural N (npool, retransn, all
+   ! store and transfer pools). leg_res: what was done, per site (returned to the host for its CSV).
+   integer,  allocatable, save :: leg_off(:)
+   real(r8), allocatable, save :: leg_in(:,:)
+   integer,  parameter :: nleg_res = 10
+   real(r8), allocatable, save :: leg_res(:,:)
+   integer,  save :: leg_doy = 1
+
    ! Annual demography diagnostic (<output prefix>_fates_mort.csv): site-mean
    ! (unweighted over sites) stems, biomass, NPP, C lost per mortality mechanism,
    ! termination and impact mortality, by PFT x canopy layer (1 canopy, 2 understory).
@@ -546,6 +558,7 @@ subroutine rhessys_veg_coldstart(out_all) bind(C, name=_VEG_COLDSTART)
    end do
 
    call set_site_properties(fates%nsites, fates%sites, fates%bc_in)
+   if (allocated(leg_off)) call legacy_match_phenology()
    if (allocated(inv_idx)) then
       ! per-patch inventories: FATES matches each site to the nearest inventory
       ! by lat/lon; give every site its inventory's placeholder coordinate
@@ -564,7 +577,8 @@ subroutine rhessys_veg_coldstart(out_all) bind(C, name=_VEG_COLDSTART)
       end do
       deallocate(lat_keep, lon_keep, inv_idx)
    end if
-   call litter_init_env()                       ! RHESSYS_FATES_LITTER_INIT (soil/litter spin-up carry-over)
+   if (allocated(leg_off)) call legacy_match_stands()
+   call litter_init_env()                      ! RHESSYS_FATES_LITTER_INIT (soil/litter spin-up carry-over)
    do s = 1, fates%nsites
       fates%bc_in(s)%max_rooting_depth_index_col = fates%bc_in(s)%nlevsoil
       call ed_update_site(fates%sites(s), fates%bc_in(s), fates%bc_out(s), is_restarting=.false.)
@@ -2190,6 +2204,245 @@ subroutine rhessys_veg_inv_assign(nsites, idx) bind(C, name='rhessys_veg_inv_ass
    allocate(inv_idx(nsites))
    inv_idx = idx
 end subroutine rhessys_veg_inv_assign
+
+!-------------------------------------------------------------------------------
+! -demog_inv_legacy: legacy vegetation of every site for the next cold start
+! (see leg_off / leg_in). doy: day of year of the start date.
+!-------------------------------------------------------------------------------
+subroutine rhessys_veg_legacy_match(nsites, doy, off, vals) bind(C, name='rhessys_veg_legacy_match')
+   integer(c_int), intent(in) :: nsites, doy
+   integer(c_int), intent(in) :: off(nsites)
+   real(c_double), intent(in) :: vals(4, nsites)
+   if (allocated(leg_off)) deallocate(leg_off, leg_in, leg_res)
+   allocate(leg_off(nsites), leg_in(4, nsites), leg_res(nleg_res, nsites))
+   leg_off = off
+   leg_in = vals
+   leg_res = 0.0_r8
+   leg_doy = doy
+end subroutine rhessys_veg_legacy_match
+
+!-------------------------------------------------------------------------------
+! -demog_inv_legacy, results per site (after the cold start), kg/m2:
+!  1 FATES wood C of the inventory stand, 2 stem-density factor, 3 wood C after,
+!  4 legacy peak leaf C, 5 canopy trim wanted, 6 FATES full leaf C after (at the
+!  applied trim), 7 storage C set, 8 storage C wanted (legacy), 9 storage N set,
+!  10 storage N wanted (legacy)
+!-------------------------------------------------------------------------------
+subroutine rhessys_veg_legacy_result(nsites, res) bind(C, name='rhessys_veg_legacy_result')
+   integer(c_int), intent(in)  :: nsites
+   real(c_double), intent(out) :: res(nleg_res, nsites)
+   res = 0.0_r8
+   if (allocated(leg_res)) res = leg_res
+end subroutine rhessys_veg_legacy_result
+
+!-------------------------------------------------------------------------------
+! -demog_inv_legacy, before the inventory read: sites whose legacy deciduous
+! leaves are off start in FATES's cold state, so the inventory read starts their
+! cold-deciduous cohorts leaves-off (FatesInventoryInitMod). Last leaf-off is put
+! on day of year 300 (FATES's own default guess) before the start date.
+!-------------------------------------------------------------------------------
+subroutine legacy_match_phenology()
+   use EDTypesMod, only : phen_cstat_iscold
+   integer :: s, off
+   if (leg_doy >= 300) then
+      off = 300 - leg_doy
+   else
+      off = 300 - leg_doy - 365
+   end if
+   do s = 1, fates%nsites
+      if (leg_off(s) == 1) then
+         fates%sites(s)%cstatus       = phen_cstat_iscold
+         fates%sites(s)%cleafoffdate  = off       ! model day (the run starts on model day 0)
+         fates%sites(s)%cndaysleafoff = -off
+      end if
+   end do
+end subroutine legacy_match_phenology
+
+!-------------------------------------------------------------------------------
+! -demog_inv_legacy, after the inventory read: match each site's FATES stand to
+! its legacy vegetation, keeping the inventory's size distribution.
+!  1. stem density: every cohort's n is scaled so FATES wood C (structural +
+!     sapwood, above + below ground, a function of dbh only) = legacy wood C
+!  2. canopy trim: one trim per site so FATES full-leaf C = legacy peak leaf C,
+!     limited to [fates_trim_limit, 1]; leaf, fine-root, sapwood and structural C
+!     are reset to the trimmed allometric targets (leaf C stays 0 for leaves-off
+!     cohorts); N and P keep each organ's inventory stoichiometry
+!  3. storage: storage C and N = the legacy non-structural C and N, shared among
+!     cohorts in proportion to their storage targets (N: at full leaf), each capped
+!     at target x (1 + fates_cnp_store_ovrflw_frac); storage P at its target
+! The site mass-balance baselines are then reset (the inventory read set them).
+!-------------------------------------------------------------------------------
+subroutine legacy_match_stands()
+   use FatesAllometryMod, only : bleaf, bfineroot, bsap_allom, bagw_allom, bbgw_allom, &
+                                 bdead_allom, bstore_allom, carea_allom
+   use PRTGenericMod,     only : num_elements, StorageNutrientTarget, phosphorus_element, SetState
+   type(fates_patch_type),  pointer :: cpatch
+   type(fates_cohort_type), pointer :: cc
+   integer  :: s, el, ft
+   real(r8) :: wood0, wood1, k, lmax, lfull, t, x, csum, nsum, fc, fn, cset, nset
+   real(r8) :: c_agw, c_bgw, c_leaf, c_leaf1, c_fnrt, a_sapw, c_sapw, c_struct, c_store
+   real(r8) :: tn, tp, bstock, lstock, sstock, tot
+
+   do s = 1, fates%nsites
+      ! 1. stem density
+      wood0 = 0.0_r8
+      cpatch => fates%sites(s)%oldest_patch
+      do while (associated(cpatch))
+         cc => cpatch%tallest
+         do while (associated(cc))
+            wood0 = wood0 + cc%n * (cc%prt%GetState(sapw_organ, carbon12_element) + &
+                                    cc%prt%GetState(struct_organ, carbon12_element))
+            cc => cc%shorter
+         end do
+         cpatch => cpatch%younger
+      end do
+      wood0 = wood0 * area_inv
+      k = 1.0_r8
+      if ((wood0 > 0.0_r8) .and. (leg_in(1, s) > 0.0_r8)) k = leg_in(1, s) / wood0
+
+      ! 2. canopy trim (full-leaf C at trim 1 after the density change)
+      lmax = 0.0_r8
+      cpatch => fates%sites(s)%oldest_patch
+      do while (associated(cpatch))
+         cc => cpatch%tallest
+         do while (associated(cc))
+            cc%n = cc%n * k
+            call bleaf(cc%dbh, cc%pft, cc%crowndamage, 1.0_r8, 1.0_r8, c_leaf1)
+            lmax = lmax + cc%n * c_leaf1
+            cc => cc%shorter
+         end do
+         cpatch => cpatch%younger
+      end do
+      lmax = lmax * area_inv
+      t = 1.0_r8
+      if ((lmax > 0.0_r8) .and. (leg_in(2, s) > 0.0_r8)) t = leg_in(2, s) / lmax
+
+      wood1 = 0.0_r8; lfull = 0.0_r8; csum = 0.0_r8; nsum = 0.0_r8
+      cpatch => fates%sites(s)%oldest_patch
+      do while (associated(cpatch))
+         cc => cpatch%tallest
+         do while (associated(cc))
+            ft = cc%pft
+            x = max(EDPftvarcon_inst%trim_limit(ft), min(1.0_r8, t))
+            cc%canopy_trim = x
+            call bagw_allom(cc%dbh, ft, cc%crowndamage, cc%efstem_coh, c_agw)
+            call bbgw_allom(cc%dbh, ft, cc%efstem_coh, c_bgw)
+            call bleaf(cc%dbh, ft, cc%crowndamage, x, cc%efleaf_coh, c_leaf)
+            call bfineroot(cc%dbh, ft, x, cc%l2fr, cc%effnrt_coh, c_fnrt)
+            call bsap_allom(cc%dbh, ft, cc%crowndamage, x, cc%efstem_coh, a_sapw, c_sapw)
+            call bdead_allom(c_agw, c_bgw, c_sapw, ft, c_struct)
+            call set_organ_c(cc, leaf_organ, c_leaf)
+            call set_organ_c(cc, fnrt_organ, c_fnrt)
+            call set_organ_c(cc, sapw_organ, c_sapw)
+            call set_organ_c(cc, struct_organ, c_struct)
+            call carea_allom(cc%dbh, cc%n, fates%sites(s)%spread, ft, cc%crowndamage, cc%c_area)
+            ! storage targets: C at the trim; N at full leaf (a dormant cohort keeps the N for its flush)
+            call bstore_allom(cc%dbh, ft, cc%crowndamage, x, c_store)
+            call bleaf(cc%dbh, ft, cc%crowndamage, x, 1.0_r8, c_leaf1)
+            csum = csum + cc%n * c_store
+            nsum = nsum + cc%n * store_target(ft, nitrogen_element, c_leaf1, c_fnrt, c_sapw, c_struct)
+            wood1 = wood1 + cc%n * (c_sapw + c_struct)
+            lfull = lfull + cc%n * c_leaf1
+            cc => cc%shorter
+         end do
+         cpatch => cpatch%younger
+      end do
+      csum = csum * area_inv; nsum = nsum * area_inv
+
+      ! 3. storage
+      fc = 1.0_r8; fn = 1.0_r8
+      if (csum > 0.0_r8) fc = leg_in(3, s) / csum
+      if (nsum > 0.0_r8) fn = leg_in(4, s) / nsum
+      cset = 0.0_r8; nset = 0.0_r8
+      cpatch => fates%sites(s)%oldest_patch
+      do while (associated(cpatch))
+         cc => cpatch%tallest
+         do while (associated(cc))
+            ft = cc%pft
+            x = cc%canopy_trim
+            call bstore_allom(cc%dbh, ft, cc%crowndamage, x, c_store)
+            call bleaf(cc%dbh, ft, cc%crowndamage, x, 1.0_r8, c_leaf1)
+            call bfineroot(cc%dbh, ft, x, cc%l2fr, cc%effnrt_coh, c_fnrt)
+            c_sapw = cc%prt%GetState(sapw_organ, carbon12_element)
+            c_struct = cc%prt%GetState(struct_organ, carbon12_element)
+            c_store = c_store * min(fc, 1.0_r8 + prt_params%store_ovrflw_frac(ft))
+            call SetState(cc%prt, store_organ, carbon12_element, c_store)
+            cset = cset + cc%n * c_store
+            if (cnp_coupled) then
+               tn = store_target(ft, nitrogen_element, c_leaf1, c_fnrt, c_sapw, c_struct)
+               tn = tn * min(fn, 1.0_r8 + prt_params%store_ovrflw_frac(ft))
+               call SetState(cc%prt, store_organ, nitrogen_element, tn)
+               nset = nset + cc%n * tn
+               tp = store_target(ft, phosphorus_element, c_leaf1, c_fnrt, c_sapw, c_struct)
+               call SetState(cc%prt, store_organ, phosphorus_element, tp)
+            end if
+            cc => cc%shorter
+         end do
+         cpatch => cpatch%younger
+      end do
+
+      leg_res(:, s) = [wood0, k, wood1 * area_inv, leg_in(2, s), t, lfull * area_inv, &
+                       cset * area_inv, leg_in(3, s), nset * area_inv, leg_in(4, s)]
+
+      ! mass-balance baselines (as EDInitMod sets them after the inventory read)
+      do el = 1, num_elements
+         call SiteMassStock(fates%sites(s), el, tot, bstock, lstock, sstock)
+         fates%sites(s)%mass_balance(el)%old_stock = tot
+         fates%sites(s)%iflux_balance(el)%iflux_liveveg = (bstock + sstock) * area_inv
+         fates%sites(s)%iflux_balance(el)%iflux_litter  = lstock * area_inv
+      end do
+   end do
+   write(fates_log_unit,*) 'rhessys_fates: -demog_inv_legacy: stands matched to the legacy vegetation; site 1: ', &
+        'density x', leg_res(2, 1), ' trim ', leg_res(5, 1), ' storage C ', leg_res(7, 1), ' of ', leg_res(8, 1)
+
+contains
+
+   ! organ nutrient target at the inventory stoichiometry (parameter 1), as FatesInventoryInitMod
+   function store_target(ft, element, cl, cf, cs, cd) result(v)
+      integer,  intent(in) :: ft, element
+      real(r8), intent(in) :: cl, cf, cs, cd
+      real(r8) :: v
+      if (element == nitrogen_element) then
+         v = StorageNutrientTarget(ft, element, &
+              cl * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(leaf_organ)), &
+              cf * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(fnrt_organ)), &
+              cs * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(sapw_organ)), &
+              cd * prt_params%nitr_stoich_p1(ft, prt_params%organ_param_id(struct_organ)))
+      else
+         v = StorageNutrientTarget(ft, element, &
+              cl * prt_params%phos_stoich_p1(ft, prt_params%organ_param_id(leaf_organ)), &
+              cf * prt_params%phos_stoich_p1(ft, prt_params%organ_param_id(fnrt_organ)), &
+              cs * prt_params%phos_stoich_p1(ft, prt_params%organ_param_id(sapw_organ)), &
+              cd * prt_params%phos_stoich_p1(ft, prt_params%organ_param_id(struct_organ)))
+      end if
+   end function store_target
+
+   ! organ C to c_new; every element and position scaled by the same factor (keeps the organ's
+   ! N:C, P:C and leaf-age split); an empty organ gets C, N and P at the inventory stoichiometry
+   subroutine set_organ_c(cc, organ, c_new)
+      type(fates_cohort_type), pointer :: cc
+      integer,  intent(in) :: organ
+      real(r8), intent(in) :: c_new
+      real(r8) :: c_old, f
+      integer  :: iel, ivar
+      c_old = cc%prt%GetState(organ, carbon12_element)
+      if (c_old > 0.0_r8) then
+         f = c_new / c_old
+         do iel = 1, size(prt_global%sp_organ_map, 2) - 1
+            ivar = prt_global%sp_organ_map(organ, iel)
+            if (ivar > 0) cc%prt%variables(ivar)%val(:) = cc%prt%variables(ivar)%val(:) * f
+         end do
+      else if (c_new > 0.0_r8) then
+         call SetState(cc%prt, organ, carbon12_element, c_new)
+         if (cnp_coupled) then
+            call SetState(cc%prt, organ, nitrogen_element, &
+                 c_new * prt_params%nitr_stoich_p1(cc%pft, prt_params%organ_param_id(organ)))
+            call SetState(cc%prt, organ, phosphorus_element, &
+                 c_new * prt_params%phos_stoich_p1(cc%pft, prt_params%organ_param_id(organ)))
+         end if
+      end if
+   end subroutine set_organ_c
+end subroutine legacy_match_stands
 
 !-------------------------------------------------------------------------------
 ! Today's FATES litter C to the host by source (gC/m2/day), see lit_src

@@ -1101,6 +1101,95 @@ static void read_host_restart(const char *file)
 /* and the binding gives each site its inventory's coordinate during the     */
 /* inventory read only (FATES's own nearest-site matching, FATES unmodified).*/
 /*--------------------------------------------------------------------------*/
+/*--------------------------------------------------------------------------*/
+/* -demog_inv_legacy: the inventory stands are matched to each patch's      */
+/* legacy vegetation at the cold start (rhessys_fates.F90 legacy_match_*).  */
+/* Per site, from the vegetated legacy strata of the start state, weighted  */
+/* by cover fraction (kg/m2): wood C (live + dead stem and coarse root),     */
+/* peak leaf C (leaf + store + transfer), non-structural C (cpool, every     */
+/* store and transfer pool, growth-respiration store and transfer) and       */
+/* non-structural N (npool, retransn, every store and transfer pool); the    */
+/* site starts leaves-off when its largest stratum is deciduous with no      */
+/* leaf C. After the cold start the host writes <prefix>_fates_legacy_init.csv.*/
+/*--------------------------------------------------------------------------*/
+static void legacy_match_send(struct date d0)
+{
+	int	s, i, doy, *off;
+	double	*v, f, cmax;
+	struct canopy_strata_object *st, *big;
+	struct date jan1;
+
+	off = calloc(nsites, sizeof(int));
+	v = calloc(4 * (size_t) nsites, sizeof(double));
+	if ((off == NULL) || (v == NULL)) {
+		fprintf(stderr, "FATAL ERROR: -demog_inv_legacy: out of memory\n");
+		exit(EXIT_FAILURE);
+	}
+	jan1 = d0; jan1.month = 1; jan1.day = 1;
+	doy = (int) (julday(d0) - julday(jan1)) + 1;
+	for (s = 0; s < nsites; s++) {
+		big = NULL; cmax = -1.0;
+		for (i = 0; i < site_patch[s][0].num_canopy_strata; i++) {
+			st = site_patch[s][0].canopy_strata[i];
+			if (st[0].defaults[0][0].epc.veg_type == NON_VEG)
+				continue;
+			f = st[0].cover_fraction;
+			v[4*s+0] += f * (st[0].cs.live_stemc + st[0].cs.dead_stemc + st[0].cs.live_crootc + st[0].cs.dead_crootc);
+			v[4*s+1] += f * (st[0].cs.leafc + st[0].cs.leafc_store + st[0].cs.leafc_transfer);
+			v[4*s+2] += f * (st[0].cs.cpool + st[0].cs.leafc_store + st[0].cs.leafc_transfer
+				+ st[0].cs.frootc_store + st[0].cs.frootc_transfer
+				+ st[0].cs.livestemc_store + st[0].cs.livestemc_transfer
+				+ st[0].cs.deadstemc_store + st[0].cs.deadstemc_transfer
+				+ st[0].cs.livecrootc_store + st[0].cs.livecrootc_transfer
+				+ st[0].cs.deadcrootc_store + st[0].cs.deadcrootc_transfer
+				+ st[0].cs.gresp_store + st[0].cs.gresp_transfer);
+			v[4*s+3] += f * (st[0].ns.npool + st[0].ns.retransn + st[0].ns.leafn_store + st[0].ns.leafn_transfer
+				+ st[0].ns.frootn_store + st[0].ns.frootn_transfer
+				+ st[0].ns.livestemn_store + st[0].ns.livestemn_transfer
+				+ st[0].ns.deadstemn_store + st[0].ns.deadstemn_transfer
+				+ st[0].ns.livecrootn_store + st[0].ns.livecrootn_transfer
+				+ st[0].ns.deadcrootn_store + st[0].ns.deadcrootn_transfer);
+			if (f > cmax) { cmax = f; big = st; }
+		}
+		off[s] = (big != NULL) && (big[0].defaults[0][0].epc.phenology_type == DECID) && (big[0].cs.leafc <= 0.0);
+	}
+	veg_legacy_match(&nsites, &doy, off, v);
+	free(off); free(v);
+}
+
+static void legacy_match_report(const char *prefix)
+{
+	int	s, i;
+	double	*r, sum[10] = {0};
+	char	path[FILEPATH_LEN + 64];
+	FILE	*f;
+
+	r = calloc(10 * (size_t) nsites, sizeof(double));
+	if (r == NULL) {
+		fprintf(stderr, "FATAL ERROR: -demog_inv_legacy: out of memory\n");
+		exit(EXIT_FAILURE);
+	}
+	veg_legacy_result(&nsites, r);
+	sprintf(path, "%s_fates_legacy_init.csv", prefix);
+	if ((f = fopen(path, "w")) == NULL) {
+		fprintf(stderr, "FATAL ERROR: cannot write %s\n", path);
+		exit(EXIT_FAILURE);
+	}
+	fprintf(f, "patchID,inv_wood_c,density_factor,wood_c,legacy_wood_c,legacy_leaf_c,trim_wanted,leaf_c_full,"
+		"store_c,legacy_store_c,store_n,legacy_store_n\n");
+	for (s = 0; s < nsites; s++) {
+		double *x = r + 10 * s;
+		fprintf(f, "%d,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g,%.6g\n", site_pid[s],
+			x[0], x[1], x[2], x[0] * x[1], x[3], x[4], x[5], x[6], x[7], x[8], x[9]);
+		for (i = 0; i < 10; i++) sum[i] += x[i] / nsites;
+	}
+	fclose(f);
+	fprintf(stderr, "FATES host: inventory stands matched to the legacy vegetation (-demog_inv_legacy), site means: "
+		"wood C %.3f -> %.3f kg/m2 (density x%.3f), peak leaf C %.3f (legacy %.3f), storage C %.3f (legacy %.3f), "
+		"storage N %.4f (legacy %.4f); %s\n", sum[0], sum[2], sum[1], sum[5], sum[3], sum[6], sum[7], sum[8], sum[9], path);
+	free(r);
+}
+
 #define VH_INV_MAX 20000
 static int inv_match(const char *kind, int id, int s, const int *vegid)
 {
@@ -1452,7 +1541,11 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 	else {
 		if (inv_mapped)
 			veg_inv_assign(&nsites, site_inv);
+		if (command_line[0].demog_inv_legacy)
+			legacy_match_send(d0);
 		veg_coldstart(site_out);
+		if (command_line[0].demog_inv_legacy)
+			legacy_match_report((command_line[0].output_prefix != NULL) ? command_line[0].output_prefix : "rhessys");
 	}
 
 	/*--- forest management (mode 3): driver file and/or TEC thinning ---*/

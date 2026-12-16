@@ -87,6 +87,7 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].demog_restart = 0;
 	command_line[0].fates_mgmtfile[0] = '\0';
 	command_line[0].demog_wetcanopy = 0;
+	command_line[0].demog_inv_legacy = 0;
 	command_line[0].demog_legacy_roots = 0;
 	command_line[0].demog_nprod = 0;
 	command_line[0].demog_nlegacy = 0;
@@ -825,6 +826,14 @@ printf("%s ",command_line[0].WUI_filename);
 				i++;
 			}
 			/*-------------------------------------------------*/
+			/* FATES inventory stands matched to the legacy	*/
+			/* vegetation of each patch: -demog_inv_legacy	*/
+			/*-------------------------------------------------*/
+			else if ( strcmp(main_argv[i],"-demog_inv_legacy") == 0 ){
+				command_line[0].demog_inv_legacy = 1;
+				i++;
+			}
+			/*-------------------------------------------------*/
 			/* FATES settings file: -demog_settings <file>	*/
 			/* (read_fates_settings.c; read after all options,	*/
 			/* when the FATES parameter file is known)		*/
@@ -1555,6 +1564,10 @@ printf("%s ",command_line[0].WUI_filename);
 	}
 	if ((command_line[0].fates_invfile[0] != '\0') && (command_line[0].demog_flag == 0)) {
 		fprintf(stderr, "FATAL ERROR: -demog_inv needs -demog\n");
+		exit(EXIT_FAILURE);
+	}
+	if (command_line[0].demog_inv_legacy && ((command_line[0].demog_flag != 3) || (command_line[0].fates_invfile[0] == '\0'))) {
+		fprintf(stderr, "FATAL ERROR: -demog_inv_legacy needs -demog <params> 3 and -demog_inv\n");
 		exit(EXIT_FAILURE);
 	}
 

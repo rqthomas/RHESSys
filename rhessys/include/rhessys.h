@@ -2507,6 +2507,7 @@ struct  command_line_object
         int             demog_flag;                       /* 0 = legacy big-leaf (default); FATES backend (-demog): 1 = read-only, 2 = FATES transpiration + structure drive RHESSys water, 3 = also FATES N uptake + litter, legacy plant C/N off */
         char            fates_paramfile[FILEPATH_LEN];    /* FATES JSON parameter file (when demog_flag > 0) */
         char            fates_invfile[FILEPATH_LEN];      /* FATES inventory control file (-demog_inv); empty = cold start */
+        int             demog_inv_legacy;                 /* 1 = match the inventory stands to each patch's legacy vegetation at the cold start (-demog_inv_legacy) */
         int             demog_restart;                    /* 1 = start FATES from <world file>.fates (+ .fates_host) (-demog_restart) */
         char            fates_settingsfile[FILEPATH_LEN]; /* FATES settings file (-demog_settings; read_fates_settings.c); empty = none */
         char            fates_mgmtfile[FILEPATH_LEN];     /* FATES forest-management driver file (-demog_mgmt); empty = none */

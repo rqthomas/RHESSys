@@ -59,6 +59,7 @@ int	 valid_option( char *command_line){
 		(strcmp(command_line,"-st")  == 0) ||
 		(strcmp(command_line,"-demog") == 0) ||
 		(strcmp(command_line,"-demog_inv") == 0) ||
+		(strcmp(command_line,"-demog_inv_legacy") == 0) ||
 		(strcmp(command_line,"-demog_settings") == 0) ||
 		(strcmp(command_line,"-demog_restart") == 0) ||
 		(strcmp(command_line,"-demog_mgmt") == 0) ||

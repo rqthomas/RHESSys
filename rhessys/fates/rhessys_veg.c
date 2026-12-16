@@ -31,6 +31,8 @@ static void dummy_veg_restart_read(const char *f, size_t *fl, struct veg_out *o)
 static void dummy_veg_mgmt_init(const char *f, size_t *fl, int *n, int *p, int *z, int *h)
 { (void)f; (void)fl; (void)n; (void)p; (void)z; (void)h; }
 static void dummy_veg_inv_assign(int *n, int *i) { (void)n; (void)i; }
+static void dummy_veg_legacy_match(int *n, int *d, int *o, double *v) { (void)n; (void)d; (void)o; (void)v; }
+static void dummy_veg_legacy_result(int *n, double *r) { (void)n; (void)r; }
 static void dummy_veg_set_ndemand(int *m) { (void)m; }
 static void dummy_veg_set_regen(int *m) { (void)m; }
 static void dummy_veg_set_dayl(int *m) { (void)m; }
@@ -78,6 +80,8 @@ veg_restart_write_t p_veg_restart_write = dummy_veg_restart_write;
 veg_restart_read_t  p_veg_restart_read  = dummy_veg_restart_read;
 veg_mgmt_init_t     p_veg_mgmt_init     = dummy_veg_mgmt_init;
 veg_inv_assign_t    p_veg_inv_assign    = dummy_veg_inv_assign;
+veg_legacy_match_t  p_veg_legacy_match  = dummy_veg_legacy_match;
+veg_legacy_result_t p_veg_legacy_result = dummy_veg_legacy_result;
 veg_set_ndemand_t   p_veg_set_ndemand   = dummy_veg_set_ndemand;
 veg_set_regen_t     p_veg_set_regen     = dummy_veg_set_regen;
 veg_set_dayl_t      p_veg_set_dayl      = dummy_veg_set_dayl;
@@ -108,6 +112,8 @@ void rhessys_veg_restart_write(const char *f, size_t *fl);
 void rhessys_veg_restart_read(const char *f, size_t *fl, struct veg_out *o);
 void rhessys_veg_mgmt_init(const char *f, size_t *fl, int *n, int *p, int *z, int *h);
 void rhessys_veg_inv_assign(int *n, int *i);
+void rhessys_veg_legacy_match(int *n, int *d, int *o, double *v);
+void rhessys_veg_legacy_result(int *n, double *r);
 void rhessys_veg_set_ndemand(int *m);
 void rhessys_veg_set_regen(int *m);
 void rhessys_veg_set_dayl(int *m);
@@ -155,6 +161,8 @@ int prime_veg(const char *which)
         p_veg_restart_read  = dummy_veg_restart_read;
         p_veg_mgmt_init     = dummy_veg_mgmt_init;
         p_veg_inv_assign    = dummy_veg_inv_assign;
+        p_veg_legacy_match  = dummy_veg_legacy_match;
+        p_veg_legacy_result = dummy_veg_legacy_result;
         p_veg_set_ndemand   = dummy_veg_set_ndemand;
         p_veg_set_regen     = dummy_veg_set_regen;
         p_veg_set_dayl      = dummy_veg_set_dayl;
@@ -193,6 +201,8 @@ int prime_veg(const char *which)
         p_veg_restart_read  = rhessys_veg_restart_read;
         p_veg_mgmt_init     = rhessys_veg_mgmt_init;
         p_veg_inv_assign    = rhessys_veg_inv_assign;
+        p_veg_legacy_match  = rhessys_veg_legacy_match;
+        p_veg_legacy_result = rhessys_veg_legacy_result;
         p_veg_set_ndemand   = rhessys_veg_set_ndemand;
         p_veg_set_regen     = rhessys_veg_set_regen;
         p_veg_set_dayl      = rhessys_veg_set_dayl;

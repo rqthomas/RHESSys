@@ -67,6 +67,7 @@ A record with the wrong number of values stops the run; regenerate state files w
 | `-spinmode <ndep_mult> <years>` | | spin-up: N deposition × `ndep_mult` and no erosion detachment for the first `years` | 9.2 |
 | `-demog <params.json> [1\|2\|3]` | `-g`, FATES build | FATES vegetation backend | 10 |
 | `-demog_inv <ctrl file>` | `-demog` | initial stand from an inventory | 10.2 |
+| `-demog_inv_legacy` | `-demog … 3`, `-demog_inv` | inventory stands matched to each patch's legacy vegetation at the cold start | 10.2 |
 | `-demog_restart` | `-demog` | start FATES from `<world>.fates` + `<world>.fates_host` | 10.4 |
 | `-demog_settings <file>` | `-demog` | FATES settings file | 10.3 |
 | `-demog_mgmt <driver file>` | `-demog … 3` | forest management on FATES cohorts | 10.5 |
@@ -251,6 +252,13 @@ Use mode 2 to study the hydrologic effect of a FATES stand while soil C/N and st
 
 - **Parameter file (JSON):** the FATES parameter file; PFT names (`fates_pftname`) are used by the settings file.
 - **Initial stand:** `-demog_inv <ctrl>`, ED2-style inventory. The control file is one header line, then `type latitude longitude pss-path css-path` lines (absolute paths, at most 256 characters). Patch file (`.pss`): `time patch trk age area`. Cohort file (`.css`): `time patch dbh height pft nplant` (dbh in cm, height 0 = from allometry, nplant in stems/m²). Without `-demog_inv`, FATES starts from bare ground.
+- **Stands matched to the legacy vegetation:** `-demog_inv_legacy` (mode 3, cold start with `-demog_inv`). The inventory files then set only each site's size distribution; from the legacy strata of the start state (vegetated strata, weighted by cover fraction) the host sets, per site:
+  - **phenology:** a site whose largest stratum is deciduous with no leaf C starts in FATES's cold state (last leaf-off on day of year 300), so its cold-deciduous cohorts start leaves-off;
+  - **stem density:** every cohort's density is scaled by one factor so FATES wood C (structural + sapwood, above and below ground) equals legacy live + dead stem and coarse-root C;
+  - **canopy trim:** one trim per site so FATES full-leaf C equals legacy leaf + leaf store + leaf transfer C, limited to [`fates_trim_limit`, 1]; leaf, fine-root, sapwood and structural C are reset to the trimmed targets, keeping each organ's N:C and P:C;
+  - **storage:** storage C and N equal the legacy non-structural C (cpool, every store and transfer pool, growth-respiration store and transfer) and N (npool, retransn, every store and transfer pool), shared among cohorts by their storage targets and capped at target × (1 + `fates_cnp_store_ovrflw_frac`); storage P at its target.
+
+  The host writes `<prefix>_fates_legacy_init.csv` (per site: inventory wood C, density factor, wood C, legacy wood C, legacy leaf C, trim wanted, full-leaf C, storage C set and wanted, storage N set and wanted). Restarts are unaffected.
 - **Sites:** each vegetated patch is a FATES site; water and reservoir patches are skipped.
 
 ### 10.3 Settings file: `-demog_settings <file>`

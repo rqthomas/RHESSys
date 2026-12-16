@@ -230,6 +230,10 @@ typedef void (*veg_restart_read_t)(const char *file, size_t *flen, struct veg_ou
 /* per-patch inventories: inventory index (0-based, as listed in the generated FATES
    control file) of every site, before the cold start */
 typedef void (*veg_inv_assign_t)(int *nsites, int *idx);
+/* -demog_inv_legacy: per site leaves-off flag and legacy wood C, peak leaf C, non-structural C and N
+   (kg/m2, 4 x nsites), before the cold start; and the per-site results (10 x nsites) after it */
+typedef void (*veg_legacy_match_t)(int *nsites, int *doy, int *off, double *vals);
+typedef void (*veg_legacy_result_t)(int *nsites, double *res);
 /* plant N demand mode (bit mask, see rhessys_fates.F90 rhessys_veg_set_ndemand) */
 typedef void (*veg_set_ndemand_t)(int *mode);
 /* FATES regeneration model, set before veg_init: 1 = default, 2 = TRS with seedling dynamics */
@@ -297,6 +301,8 @@ extern veg_restart_write_t p_veg_restart_write;
 extern veg_restart_read_t  p_veg_restart_read;
 extern veg_mgmt_init_t     p_veg_mgmt_init;
 extern veg_inv_assign_t    p_veg_inv_assign;
+extern veg_legacy_match_t  p_veg_legacy_match;
+extern veg_legacy_result_t p_veg_legacy_result;
 extern veg_set_ndemand_t   p_veg_set_ndemand;
 extern veg_set_regen_t     p_veg_set_regen;
 extern veg_set_dayl_t      p_veg_set_dayl;
@@ -331,6 +337,8 @@ extern veg_mgmt_rsv_t      p_veg_mgmt_rsv;
 #define veg_restart_read  (*p_veg_restart_read)
 #define veg_mgmt_init     (*p_veg_mgmt_init)
 #define veg_inv_assign    (*p_veg_inv_assign)
+#define veg_legacy_match  (*p_veg_legacy_match)
+#define veg_legacy_result (*p_veg_legacy_result)
 #define veg_set_ndemand   (*p_veg_set_ndemand)
 #define veg_set_regen     (*p_veg_set_regen)
 #define veg_set_dayl      (*p_veg_set_dayl)
