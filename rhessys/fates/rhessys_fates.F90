@@ -104,6 +104,11 @@ module rhessys_fates
       real(c_double) :: thin_frac(2)
       real(c_double) :: wm_frac, wm_burn, wm_litter_consumed
       real(c_double) :: wm_under_mort, wm_consumption, wm_over_k1, wm_over_k2, wm_under_h, wm_over_h
+      ! settings daylight_substeps / leaf_energy_balance (see struct veg_bc)
+      real(c_double) :: n_sub, leb
+      real(c_double) :: cz_a, cz_b, hhalf
+      real(c_double) :: tmax, tmin
+      real(c_double) :: ga, ldown
    end type veg_bc_t
 
    type, bind(C) :: veg_out_t
@@ -126,6 +131,11 @@ module rhessys_fates
       ! -demog_legacy_roots: site root C (fine root + belowground sapwood and structure of all cohorts,
       ! kgC/m2), the FATES counterpart of legacy frootc + live_crootc + dead_crootc
       real(c_double) :: rootc_m2
+      ! settings daylight_substeps / leaf_energy_balance (see struct veg_out)
+      real(c_double) :: n_sub
+      real(c_double) :: sub_gc(VEG_NSUB_MAX), sub_swabs(VEG_NSUB_MAX), sub_t(VEG_NSUB_MAX), sub_vpd(VEG_NSUB_MAX)
+      real(c_double) :: sub_le(VEG_NSUB_MAX), sub_tleaf(VEG_NSUB_MAX)
+      real(c_double) :: leb_resid, leb_passes, leb_dt
    end type veg_out_t
 
    type, bind(C) :: veg_time_t
@@ -818,6 +828,211 @@ contains
 end subroutine rhessys_veg_set_bc
 
 !-------------------------------------------------------------------------------
+! settings daylight_substeps / leaf_energy_balance: the daylight period as n equal
+! flux sub-steps and/or with the leaf temperature from a canopy energy balance,
+! instead of one daylight-mean step at air temperature. The daily demography and
+! the night step are unchanged.
+!
+! Sub-steps (n > 1). Step k is centred at hour angle h_k = -H + (k - 1/2) 2H/n
+! (H = sunset hour angle):
+!   cos(zenith)  cz_k = cz_a + cz_b cos(h_k)
+!   shortwave    daylight-mean direct and diffuse x cz_k / mean(cz)   (daylight means kept)
+!   temperature  Parton & Logan (1981) day curve tmin + (tmax - tmin) sin(pi m / (D + 2 x 1.86 h)),
+!                m = time after sunrise, D = day length, shifted so its mean equals the
+!                daylight-mean temperature of the single step
+!   vapour       actual vapour pressure constant through the day; saturation pressure scaled
+!                from the host's daylight value by the Magnus ratio
+! With n = 1 the step uses the daylight means.
+!
+! Leaf energy balance (leb). In each step the canopy leaf temperature T solves
+!   S + L(T) = H(T) + LE(T)
+!   S     canopy-absorbed shortwave (FATES radiation, all FATES patches)
+!   L(T)  canopy net longwave, CLM form (CanopyFluxesMod) with the ground at air temperature:
+!         emv (1 + (1 - emv)(1 - emg)) Ldown - (2 - emv (1 - emg)) emv sigma T^4 + emv emg sigma Ta^4,
+!         emv = 1 - exp(-(LAI + SAI)), emg = 0.96
+!   H(T)  rho cp ga (T - Ta), ga = the legacy overstory aerodynamic conductance
+!   LE(T) rho cp / gamma x max(esat(T) - ea, 0) / (1/gc + 1/ga), gc = FATES canopy conductance
+!         (stomata + leaf boundary layer); rho, cp, lambda and gamma = cp P / lambda as RHESSys
+!         penman_monteith (no 0.622 factor: the legacy convention, so FATES matches legacy ET)
+! by Newton's method with gc held fixed, then FATES photosynthesis is run again at the new
+! T (photosynthesis, respiration and Ball-Berry leaf-surface humidity use T and esat(T)),
+! as CLM iterates CanopyFluxes, until T changes by < 0.01 K (at most 8 passes; damped
+! when it oscillates). Fluxes are accumulated once; LE is taken at the balance solution. The host takes
+! transpiration from LE (energy closes in every step). The canopy air is the
+! reference air (no canopy air space) and intercepted-water evaporation is not in the
+! balance (the host already removes the rain time from the transpiration time).
+!
+! GPP and maintenance respiration are summed over the steps; out%gc_canopy and
+! out%swabs_canopy are time means (diagnostics); the per-step values go to the host.
+!-------------------------------------------------------------------------------
+subroutine daylight_steps(s, bc, dt_day, out)
+   use, intrinsic :: ieee_arithmetic, only : ieee_is_finite
+   integer,         intent(in)    :: s
+   type(veg_bc_t),  intent(in)    :: bc
+   real(r8),        intent(in)    :: dt_day
+   type(veg_out_t), intent(inout) :: out
+   real(r8), parameter :: lag = 1.86_r8 * 3600.0_r8, pi_c = 3.14159265358979323846_r8
+   real(r8), parameter :: sigma = 5.67e-8_r8, emg = 0.96_r8, cpair = 1010.0_r8   ! cpair = RHESSys CP
+   real(r8), parameter :: tol_t = 0.01_r8
+   real(r8), parameter :: tfrz_c = 273.15_r8
+   integer,  parameter :: max_pass = 8
+   integer  :: n, k, ib, pass
+   real(r8) :: hsun, ha, cz(VEG_NSUB_MAX), tk(VEG_NSUB_MAX), czm, tm, dt, gpp, resp_m
+   real(r8) :: es_k, ea_k, tl, tnew, dprev, emv, gc, sw, le, resid, lam
+   real(r8) :: gpp_sum, rm_sum, gc_sum, sw_sum
+   logical  :: leb, leb_step
+
+   n = min(max(nint(bc%n_sub), 1), VEG_NSUB_MAX)
+   if (bc%hhalf <= 0.0_r8) n = 1
+   leb = (bc%leb > 0.5_r8) .and. (bc%ga > 0.0_r8)
+   hsun = bc%hhalf
+   dt = dt_day / real(n, r8)
+   if (n == 1) then
+      cz(1) = bc%coszen; tk(1) = bc%t_veg
+   else
+      do k = 1, n
+         ha = -hsun + (real(k, r8) - 0.5_r8) * 2.0_r8 * hsun / real(n, r8)
+         cz(k) = max(bc%cz_a + bc%cz_b * cos(ha), 0.0_r8)
+         tk(k) = bc%tmin + (bc%tmax - bc%tmin) * sin(pi_c * (real(k, r8) - 0.5_r8) * dt / (dt_day + 2.0_r8 * lag))
+      end do
+      tm = sum(tk(1:n)) / real(n, r8)
+      tk(1:n) = tk(1:n) + (bc%t_veg - tm)
+   end if
+   czm = sum(cz(1:n)) / real(n, r8)
+   emv = 1.0_r8 - exp(-(out%tlai + out%tsai))
+   gpp_sum = 0.0_r8; rm_sum = 0.0_r8; gc_sum = 0.0_r8; sw_sum = 0.0_r8
+   do k = 1, n
+      es_k = esat_of(tk(k))
+      ea_k = min(bc%eair, es_k)
+      associate(bi => fates%bc_in(s))
+         bi%coszen = min(max(cz(k), 1.0e-3_r8), 1.0_r8)
+         if (n == 1) bi%coszen = bc%coszen
+         do ib = 1, VEG_NSWB
+            bi%solad_parb(:,ib) = bc%solad(ib) * cz(k) / max(czm, 1.0e-9_r8)
+            bi%solai_parb(:,ib) = bc%solai(ib) * cz(k) / max(czm, 1.0e-9_r8)
+         end do
+         bi%t_veg_pa(:)   = tk(k)
+         bi%tgcm_pa(:)    = tk(k)
+         bi%esat_tv_pa(:) = es_k
+         bi%eair_pa(:)    = ea_k
+      end associate
+      ! radiation, sun/shade, water stress: independent of leaf temperature
+      call FatesNormalizedCanopyRadiation(fates%sites(s:s), fates%bc_in(s:s), fates%bc_out(s:s))
+      call FatesSunShadeFracs(1, fates%sites(s:s), fates%bc_in(s:s), fates%bc_out(s:s))
+      fates%bc_in(s)%filter_photo_pa(:) = 1
+      call get_active_suction_layers(1, fates%sites(s:s), fates%bc_in(s:s), fates%bc_out(s:s))
+      call btran_ed(1, fates%sites(s:s), fates%bc_in(s:s), fates%bc_out(s:s))
+      tl = tk(k); dprev = 0.0_r8; le = 0.0_r8; resid = 0.0_r8
+      pass = 0
+      leb_step = leb
+      do
+         pass = pass + 1
+         fates%bc_in(s)%t_veg_pa(:)   = tl
+         fates%bc_in(s)%esat_tv_pa(:) = esat_of(tl)
+         fates%bc_in(s)%eair_pa(:)    = min(ea_k, esat_of(tl))
+         fates%bc_in(s)%filter_photo_pa(:) = 2
+         call FatesPlantRespPhotosynthDrive(1, fates%sites(s:s), fates%bc_in(s:s), fates%bc_out(s:s), dt)
+         call sample_site(s, out, .true.)
+         if (.not. leb) exit
+         gc = out%gc_canopy; sw = out%swabs_canopy
+         ! FATES radiation can return NaN (seen on two-layer inventory stands): no energy balance
+         ! for this step, leaf at air temperature and the host's Penman-Monteith rule (as without it)
+         if (.not. (ieee_is_finite(sw) .and. ieee_is_finite(gc))) then
+            leb_step = .false.
+            exit
+         end if
+         tnew = leaf_temp(tl, tk(k), ea_k, gc, sw)
+         if (abs(tnew - tl) < tol_t) then
+            tl = tnew           ! converged: fluxes at the balance solution (photosynthesis < tol_t away)
+            exit
+         end if
+         if (pass >= max_pass) exit
+         if (pass >= 3 .and. (tnew - tl) * dprev < 0.0_r8) tnew = tl + 0.5_r8 * (tnew - tl)
+         dprev = tnew - tl
+         tl = tnew
+      end do
+      if (leb_step) then
+         call balance(tl, tk(k), ea_k, out%gc_canopy, out%swabs_canopy, resid, le)
+         out%leb_resid = max(out%leb_resid, abs(resid))
+         out%leb_passes = out%leb_passes + real(pass, r8)
+      end if
+      fates%bc_in(s)%filter_photo_pa(:) = 3
+      call AccumulateFluxes_ED(1, fates%sites(s:s), fates%bc_in(s:s), fates%bc_out(s:s), dt)
+      call site_carbon(s, gpp, resp_m)
+      gpp_sum = gpp_sum + gpp
+      rm_sum  = rm_sum + resp_m
+      out%sub_gc(k)    = out%gc_canopy
+      out%sub_swabs(k) = out%swabs_canopy
+      out%sub_t(k)     = tk(k) - tfrz_c
+      out%sub_vpd(k)   = max(es_k - ea_k, 0.0_r8)
+      out%sub_le(k)    = le
+      out%sub_tleaf(k) = tl - tfrz_c
+      out%leb_dt = out%leb_dt + (tl - tk(k)) / real(n, r8)
+      gc_sum = gc_sum + out%gc_canopy
+      sw_sum = sw_sum + out%swabs_canopy
+   end do
+   out%n_sub = real(n, r8)
+   out%gc_canopy    = gc_sum / real(n, r8)
+   out%swabs_canopy = sw_sum / real(n, r8)
+   out%gpp_day = gpp_sum
+   out%resp_m  = out%resp_m + rm_sum
+   ! restore the daylight means in bc_in (the night step and the running means reset what they use)
+   associate(bi => fates%bc_in(s))
+      bi%coszen = bc%coszen
+      do ib = 1, VEG_NSWB
+         bi%solad_parb(:,ib) = bc%solad(ib)
+         bi%solai_parb(:,ib) = bc%solai(ib)
+      end do
+      bi%t_veg_pa(:) = bc%t_veg; bi%tgcm_pa(:) = bc%tgcm
+      bi%esat_tv_pa(:) = bc%esat_tv; bi%eair_pa(:) = bc%eair
+   end associate
+contains
+   real(r8) function magnus(tkel)
+      real(r8), intent(in) :: tkel
+      magnus = 611.2_r8 * exp(17.67_r8 * (tkel - tfrz_c) / (tkel - tfrz_c + 243.5_r8))
+   end function magnus
+   ! saturation vapour pressure (Pa): the host's daylight value scaled by the Magnus ratio
+   real(r8) function esat_of(tkel)
+      real(r8), intent(in) :: tkel
+      esat_of = bc%esat_tv * magnus(tkel) / magnus(bc%t_veg)
+   end function esat_of
+   ! energy-balance residual S + L - H - LE (W/m2) and LE at leaf temperature t, air ta
+   subroutine balance(t, ta, ea, gcan, swab, f, lef)
+      real(r8), intent(in)  :: t, ta, ea, gcan, swab
+      real(r8), intent(out) :: f, lef
+      real(r8) :: rho, gam, lw
+      ! air density, latent heat and psychrometric constant exactly as RHESSys penman_monteith
+      ! (hydro/penman_monteith.c), so FATES transpiration follows the legacy convention:
+      ! gamma = CP P / lambda, without the 0.622 molecular-weight ratio of the standard form
+      rho = 1.292_r8 - 0.00428_r8 * (ta - tfrz_c)
+      lam = 2.5023e6_r8 - 2430.54_r8 * (ta - tfrz_c)
+      gam = cpair * bc%forc_pbot / lam
+      lw = emv * (1.0_r8 + (1.0_r8 - emv) * (1.0_r8 - emg)) * bc%ldown &
+           - (2.0_r8 - emv * (1.0_r8 - emg)) * emv * sigma * t**4 + emv * emg * sigma * ta**4
+      lef = 0.0_r8
+      if (gcan > 1.0e-9_r8) lef = rho * cpair / gam * max(esat_of(t) - ea, 0.0_r8) / (1.0_r8 / gcan + 1.0_r8 / bc%ga)
+      f = swab + lw - rho * cpair * bc%ga * (t - ta) - lef
+   end subroutine balance
+   ! Newton solve of balance(T) = 0 with the canopy conductance held fixed
+   real(r8) function leaf_temp(t0, ta, ea, gcan, swab)
+      real(r8), intent(in) :: t0, ta, ea, gcan, swab
+      real(r8) :: t, f, f2, lef, d
+      integer  :: it
+      t = t0
+      do it = 1, 50
+         call balance(t, ta, ea, gcan, swab, f, lef)
+         call balance(t + 1.0e-3_r8, ta, ea, gcan, swab, f2, lef)
+         d = (f2 - f) / 1.0e-3_r8
+         if (d >= 0.0_r8) exit                 ! cannot happen (all terms fall with T); guard
+         d = -f / d
+         t = min(max(t + d, ta - 10.0_r8), ta + 15.0_r8)
+         if (abs(d) < 1.0e-6_r8) exit
+      end do
+      leaf_temp = t
+   end function leaf_temp
+end subroutine daylight_steps
+
+!-------------------------------------------------------------------------------
 ! Daily flux step for one site (design doc 9.4c option a, 12 Phase 2): RHESSys
 ! is a daily model, so the day is two FATES sub-steps -- daylight (daylight-
 ! mean forcing from rhessys_veg_set_bc, dt = daylength) and night (no
@@ -839,10 +1054,16 @@ subroutine rhessys_veg_do(site, bc, out) bind(C, name=_VEG_DO)
    dt_day   = min(max(bc%dayl, 0.0_r8), 86400.0_r8)
    dt_night = 86400.0_r8 - dt_day
    out%gpp_day = 0; out%gpp_night = 0; out%resp_m = 0
+   out%n_sub = 0.0_r8; out%leb_resid = 0.0_r8; out%leb_passes = 0.0_r8; out%leb_dt = 0.0_r8
+   out%sub_gc(:) = 0.0_r8; out%sub_swabs(:) = 0.0_r8; out%sub_t(:) = 0.0_r8; out%sub_vpd(:) = 0.0_r8
+   out%sub_le(:) = 0.0_r8; out%sub_tleaf(:) = 0.0_r8
    call sample_site(s, out, .true.)               ! zero/structure before the steps
 
-   ! --- daylight sub-step (bc_in holds the daylight forcing) ---
-   if (dt_day > 0.0_r8) then
+   ! --- daylight: n sub-steps and/or the leaf energy balance (settings daylight_substeps,
+   !     leaf_energy_balance), else one daylight-mean sub-step (bc_in holds its forcing) ---
+   if (dt_day > 0.0_r8 .and. (nint(bc%n_sub) > 1 .or. bc%leb > 0.5_r8)) then
+      call daylight_steps(s, bc, dt_day, out)
+   else if (dt_day > 0.0_r8) then
       call flux_substep(s, dt_day)
       call sample_site(s, out, .true.)            ! daylight radiation/conductance/btran
       call site_carbon(s, gpp, resp_m)

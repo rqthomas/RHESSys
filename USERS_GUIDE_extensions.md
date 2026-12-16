@@ -267,6 +267,16 @@ One keyword per line; `#` starts a comment. Every keyword is optional (missing =
 | `browse` | rate (1/yr), height (m), `pft,pft,…` | extra mortality of tree cohorts below the height, in the listed PFTs |
 | `suppress` | g_crit (cm/yr), dbh_max (cm), min canopy layer, `pft:rate …` | growth-dependent mortality, rate × (1 − g/g_crit) for slow-growing cohorts below dbh_max in that canopy layer or below; unlisted PFTs 0 |
 | `mort_disturb` | fraction (0–1), `patchID,patchID,…` | `fates_mort_disturb_frac` for these patches (repeatable) |
+| `daylight_substeps` | 1–12 | FATES flux steps in the daylight period (default 1, one daylight-mean step). Light follows the cosine of the solar zenith angle, temperature a Parton & Logan (1981) day curve with the daylight mean kept, vapour pressure is constant; host transpiration is computed per step |
+| `leaf_energy_balance` | `on` \| `off` | leaf temperature from a canopy energy balance (below) instead of air temperature; transpiration = its latent heat flux |
+
+**Leaf energy balance.** In each daylight step the canopy leaf temperature T solves S + L(T) = H(T) + LE(T), as CLM's `CanopyFluxes` does, with FATES photosynthesis run again at each new T until T changes by < 0.01 K (at most 8 passes):
+- S is the shortwave absorbed by the FATES canopy.
+- L is the canopy net longwave in CLM's form, with the ground at air temperature and emissivity 1 − exp(−(LAI + SAI)).
+- H = ρ c_p g_a (T − T_air), with g_a the legacy overstory aerodynamic conductance (`compute_ra_overstory` with the day's wind).
+- LE = ρ c_p/γ · (e_sat(T) − e_a)/(1/g_c + 1/g_a), with g_c the FATES canopy conductance. ρ, c_p, λ and γ = c_p P/λ are taken from RHESSys `penman_monteith`, so FATES transpiration follows the legacy convention. That γ omits the 0.622 molecular-weight ratio of the standard psychrometric constant; the standard value would cut stomata-limited transpiration by about 40 %.
+
+Simplifications against CLM: no canopy air space (leaves exchange with the reference air), no stability correction, and intercepted-water evaporation is left out (the host already removes rain time from transpiration time). The night step and the 24-hour temperature means (phenology, acclimation) stay at air temperature. On a site whose FATES radiation is not finite, the step keeps air temperature and Penman–Monteith. The run log ends with a summary: mean leaf − air temperature, the largest energy-balance residual, passes per step, and transpiration from LE against Penman–Monteith at air temperature. Both options are off by default and leave output unchanged when off.
 
 ### 10.4 Restart
 

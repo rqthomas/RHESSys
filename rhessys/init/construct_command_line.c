@@ -96,6 +96,8 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].demog_disperse_cell = 0.0;
 	command_line[0].demog_l2fr_max = -1.0;
 	command_line[0].demog_min_n = -1.0;
+	command_line[0].demog_nsub = 1;
+	command_line[0].demog_leb = 0;
 	command_line[0].demog_mdist_frac = -1.0;
 	command_line[0].demog_browse_rate = 0.0;
 	command_line[0].demog_browse_height = 0.0;

@@ -2524,6 +2524,8 @@ struct  command_line_object
         double          demog_mdist_pfrac[256];           /* per listed patch: its fraction (settings mort_disturb may be repeated; each use appends) */
         double          demog_min_n;                      /* > 0: FATES cohorts below this density (stems/ha) are terminated (settings min_n) */
         double          demog_l2fr_max;                   /* > 0: cap on FATES's dynamic leaf-to-fineroot ratio (settings l2fr_max) */
+        int             demog_nsub;                       /* FATES daylight flux sub-steps, 1-12 (settings daylight_substeps; 1 = one daylight-mean step) */
+        int             demog_leb;                        /* 1 = leaf temperature from a canopy energy balance (settings leaf_energy_balance) */
         int             demog_disperse;                   /* 1 = seed dispersal between neighbouring FATES sites (settings disperse_cell <cell m>) */
         double          demog_disperse_cell;              /* m per flow-table coordinate unit (DEM cell size) */
         int             demog_dayl;                       /* 1 = FATES day-length factor on vcmax/jmax, (dayl/dayl_max)^2 as CLM (settings daylength_factor) */

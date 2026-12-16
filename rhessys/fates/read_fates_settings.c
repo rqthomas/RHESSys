@@ -20,6 +20,8 @@
 /*	suppress            <g_crit cm/yr> <dbh_max cm>		*/
 /*	                    <min canopy layer> <pft:rate> ...	*/
 /*	mort_disturb        <frac 0-1> <patch ID,patch ID,...>	*/
+/*	daylight_substeps   <n, 1-12>				*/
+/*	leaf_energy_balance on | off				*/
 /*								*/
 /*	PFTs are named as in fates_pftname of the FATES		*/
 /*	parameter file; an unknown name stops the run.		*/
@@ -115,7 +117,8 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 	FILE *f;
 	char line[4096], *kw, *tok, *save;
 	char names[FS_MAXPFT][FS_NAMELEN];
-	int npft, seen_regen = 0, seen_dayl = 0, seen_disp = 0, seen_minn = 0, seen_l2fr = 0, seen_browse = 0, seen_supp = 0;
+	int npft, seen_regen = 0, seen_dayl = 0, seen_disp = 0, seen_minn = 0, seen_l2fr = 0, seen_browse = 0, seen_supp = 0,
+	    seen_nsub = 0, seen_leb = 0;
 
 	strncpy(fs_file, filename, FILEPATH_LEN - 1);
 	fs_file[FILEPATH_LEN - 1] = '\0';
@@ -201,6 +204,22 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 				cl->demog_mdist_pfrac[cl->demog_mdist_n] = frac;
 				cl->demog_mdist_pid[cl->demog_mdist_n++] = (int) fs_number(id, "mort_disturb patch ID");
 			}
+		}
+		else if (strcmp(kw, "daylight_substeps") == 0) {
+			double v;
+			if (seen_nsub++) fs_fatal("keyword given twice", kw);
+			tok = strtok_r(NULL, " \t\r\n", &save);
+			v = fs_number(tok, kw);
+			if ((v < 1.0) || (v > 12.0) || (v != (double) (int) v))
+				fs_fatal("daylight_substeps must be an integer from 1 to 12", tok);
+			cl->demog_nsub = (int) v;
+		}
+		else if (strcmp(kw, "leaf_energy_balance") == 0) {
+			if (seen_leb++) fs_fatal("keyword given twice", kw);
+			tok = strtok_r(NULL, " \t\r\n", &save);
+			if ((tok != NULL) && (strcmp(tok, "on") == 0)) cl->demog_leb = 1;
+			else if ((tok != NULL) && (strcmp(tok, "off") == 0)) cl->demog_leb = 0;
+			else fs_fatal("leaf_energy_balance must be on or off", tok);
 		}
 		else
 			fs_fatal("unknown keyword", kw);

@@ -99,6 +99,12 @@ static int		cwd_host = 0;
 static double		tot_cwdhost_c = 0.0;
 static int		host_rootcap = 0;	/* -demog_legacy_roots: FATES roots only in the RHESSys root zone */
 static int		host_rootdyn = 0;	/* -demog_legacy_roots: root depth from FATES root C (legacy equation) */
+static int		host_nsub = 1;		/* settings daylight_substeps */
+static int		host_leb = 0;		/* settings leaf_energy_balance */
+static double		leb_dt_sum = 0.0, leb_dt_min = 1.0e9, leb_dt_max = -1.0e9, leb_resid_max = 0.0,
+			leb_pass_sum = 0.0, leb_step_n = 0.0, leb_t_le = 0.0, leb_t_pm = 0.0;
+static long		leb_sd = 0;		/* site-days with the leaf energy balance */
+double	compute_ra_overstory(int, double, double *, double, double, double, double *);
 static long		ld_nfall = 0, ld_nall = 0;	/* site-days whose labile N fell back to C-proportional */
 static double		ld_c3 = 0.0, ld_c = 0.0;	/* C into shielded cellulose / all C filed (x area) */
 static double		ld_cerr = 0.0, ld_nerr = 0.0;	/* max |filed - FATES litter flux| per site-day (g/m2/day) */
@@ -858,6 +864,30 @@ static void atm_bc(struct basin_object *basin, struct zone_object *zone,
 	bc[0].esat_night = compute_saturation_vapor_pressure(zone[0].metv.tnight);
 	bc[0].eair_night = min(max(zone[0].e_dewpoint, 1.0), bc[0].esat_night);
 	bc[0].t_avg = zone[0].metv.tavg + VH_TFRZ;
+
+	/* settings daylight_substeps / leaf_energy_balance (rhessys_fates.F90 daylight_steps) */
+	bc[0].n_sub = (double) host_nsub;
+	bc[0].leb = (double) host_leb;
+	bc[0].cz_a = sin(phi) * sin(delta);
+	bc[0].cz_b = cos(phi) * cos(delta);
+	bc[0].hhalf = H;
+	bc[0].tmax = zone[0].metv.tmax + VH_TFRZ;
+	bc[0].tmin = zone[0].metv.tmin + VH_TFRZ;
+	bc[0].ldown = (dayl > 1.0) ? 1000.0 * zone[0].Ldown_day / dayl : 0.0;
+	bc[0].ga = 0.0;
+	if (host_leb) {
+		/* overstory aerodynamic conductance as canopy_stratum_daily_F computes it for the
+		   top layer (compute_ra_overstory with today's wind; stability correction 1) */
+		struct canopy_strata_object *top = overstory(patch);
+		if ((top != NULL) && (top[0].epv.height > 0.0) && (patch[0].num_layers > 0)) {
+			double u = zone[0].wind, gdum = 0.0;
+			double ra = compute_ra_overstory(0, top[0].defaults[0][0].wind_attenuation_coeff, &u,
+				zone[0].base_stations[0][0].screen_height, top[0].epv.height,
+				patch[0].layers[0].base, &gdum);
+			if (ra > 0.0)
+				bc[0].ga = 1.0 / ra;
+		}
+	}
 }
 
 static void write_diag_header(void)
@@ -1010,6 +1040,7 @@ static void read_host_restart(const char *file)
 	    || (fread(&n, sizeof(int), 1, f) != 1) || (fread(&sz, sizeof(int), 1, f) != 1)
 	    || (n != nsites)
 	    || ((sz != (int) sizeof(struct veg_out)) && (sz != (int) offsetof(struct veg_out, fire_c))
+	        && (sz != (int) offsetof(struct veg_out, n_sub))
 	        && (sz != (int) offsetof(struct veg_out, n_fix)))
 	    || (fread(&mdl, sizeof(double), 1, f) != 1) || (fread(&refd, sizeof(int), 1, f) != 1)) {
 		fprintf(stderr, "FATAL ERROR: FATES host restart %s does not match this run\n", file);
@@ -1312,6 +1343,13 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		if (command_line[0].demog_wetcanopy)
 			fprintf(stderr, "FATES host: transpiration excludes the wet-canopy drying time (-demog_wetcanopy)\n");
 		host_rootcap = host_rootdyn = command_line[0].demog_legacy_roots;
+		host_nsub = command_line[0].demog_nsub;
+		host_leb = command_line[0].demog_leb;
+		if (host_nsub > 1)
+			fprintf(stderr, "FATES host: daylight split into %d flux sub-steps with diurnal light, temperature and VPD (settings daylight_substeps)\n", host_nsub);
+		if (host_leb)
+			fprintf(stderr, "FATES host: leaf temperature from the canopy energy balance, iterated with FATES photosynthesis; "
+				"transpiration = its latent heat flux (settings leaf_energy_balance)\n");
 		if (command_line[0].demog_legacy_roots)
 			fprintf(stderr, "FATES host: legacy roots: root depth from FATES site root C with the legacy update_rooting_depth "
 				"equation (cap epc.max_root_depth), FATES water uptake only above it (-demog_legacy_roots)\n");
@@ -1945,7 +1983,48 @@ void veg_host_transpiration(struct zone_object *zone, struct patch_object *patch
 	}
 
 	tf = 0.0;
-	if ((dayl > 1.0) && (top != NULL) && (o[0].gc_canopy > 0.0) && (top[0].ga > 0.0)) {
+	if ((o[0].n_sub > 0.5) && (dayl > 1.0) && (top != NULL)) {
+		/* settings daylight_substeps / leaf_energy_balance: per daylight sub-step. With the
+		   leaf energy balance, transpiration = its latent heat flux (closes the energy
+		   balance FATES photosynthesis saw); otherwise Penman-Monteith per sub-step with
+		   that step's FATES conductance, absorbed shortwave, air temperature and VPD (the
+		   overstory net longwave and aerodynamic conductance stay daylight means). The rain
+		   (and wet-canopy) time is taken evenly from every sub-step. */
+		int k, nk = (int) (o[0].n_sub + 0.5);
+		double avail, tpm = 0.0, lam;
+		rain_day = zone[0].rain_duration * dayl / 86400.0;
+		if (command_line[0].demog_wetcanopy)
+			rain_day += top[0].wet_canopy_time;
+		avail = max(dayl - rain_day, 0.0) / (double) nk;
+		for (k = 0; k < nk && k < VEG_NSUB_MAX; k++) {
+			if ((o[0].sub_gc[k] > 0.0) && (top[0].ga > 0.0)) {
+				rnet = o[0].sub_swabs[k] + 1000.0 * top[0].Lstar_day / dayl;
+				if (rnet > 0.0) {
+					rate = penman_monteith(command_line[0].verbose_flag, o[0].sub_t[k],
+						zone[0].metv.pa, max(o[0].sub_vpd[k], 0.0), rnet,
+						1.0 / o[0].sub_gc[k], 1.0 / top[0].ga, 2);	/* m/s */
+					tpm += max(rate, 0.0) * avail;
+				}
+			}
+			/* latent heat of vaporization (J/kg), as penman_monteith and daylight_steps */
+			lam = 2.5023e6 - 2430.54 * o[0].sub_t[k];
+			tf += max(o[0].sub_le[k], 0.0) / (lam * 1000.0) * avail;	/* m */
+		}
+		if (o[0].leb_passes > 0.5) {
+			leb_sd++;
+			leb_dt_sum += o[0].leb_dt;
+			leb_dt_min = min(leb_dt_min, o[0].leb_dt);
+			leb_dt_max = max(leb_dt_max, o[0].leb_dt);
+			leb_resid_max = max(leb_resid_max, o[0].leb_resid);
+			leb_pass_sum += o[0].leb_passes;
+			leb_step_n += (double) nk;
+			leb_t_le += tf * patch[0].area;
+			leb_t_pm += tpm * patch[0].area;
+		}
+		else
+			tf = tpm;	/* no energy balance today (option off, no aerodynamic conductance, or non-finite FATES radiation) */
+	}
+	else if ((dayl > 1.0) && (top != NULL) && (o[0].gc_canopy > 0.0) && (top[0].ga > 0.0)) {
 		rnet = o[0].swabs_canopy + 1000.0 * top[0].Lstar_day / dayl;
 		if (rnet > 0.0) {
 			rate = penman_monteith(command_line[0].verbose_flag, zone[0].metv.tday,
@@ -2154,6 +2233,12 @@ void veg_host_finish(struct command_line_object *command_line)
 			"dN %.6f recv %.6f litterN %.6f | FATES record uptake %.6f frag %.6f gN/m2; "
 			"max |dN - FATES record| %.3e kgN/m2\n", nb_big, nb_max_patch, nb_max_d, nb_max_recv,
 			nb_max_lit, nb_max_mbup, nb_max_mbfrag, nb_max_vs_fates);
+	if (leb_sd > 0)
+		fprintf(stderr, "FATES host leaf energy balance: %ld site-days; daylight leaf - air temperature mean %.3f K "
+			"(site-day range %.3f to %.3f); max |S + L - H - LE| %.3e W/m2; %.2f photosynthesis passes per "
+			"sub-step; transpiration from LE %.6e m3, Penman-Monteith at air temperature would be %.6e m3\n",
+			leb_sd, leb_dt_sum / leb_sd, leb_dt_min, leb_dt_max, leb_resid_max,
+			leb_step_n > 0.0 ? leb_pass_sum / leb_step_n : 0.0, leb_t_le, leb_t_pm);
 	fprintf(stderr, "FATES host timing: FATES step (all sites) %.1f s, boundary-condition packing %.1f s; "
 		"mean %.2f FATES patches, %.2f cohorts per site\n",
 		t_fates, t_pack, (n_batch_sd > 0) ? sum_pat / n_batch_sd : 0.0,

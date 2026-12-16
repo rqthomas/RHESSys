@@ -40,6 +40,7 @@
 /* struct sizes shared with the Fortran mirror */
 #define VEG_NLEV_MAX 10      /* max soil layers handed to the backend */
 #define VEG_NSWB     2       /* shortwave bands: 1 = visible, 2 = near-IR */
+#define VEG_NSUB_MAX 12      /* max daylight flux sub-steps (settings daylight_substeps) */
 
 #ifndef _FORTRAN_SOURCE_
 /*==========================================================================*/
@@ -114,6 +115,16 @@ struct veg_bc {
 	   m2 burned (kgC/m2), and WMFire's severity parameters (stratum / soil defaults) */
 	double	wm_frac, wm_burn, wm_litter_consumed;
 	double	wm_under_mort, wm_consumption, wm_over_k1, wm_over_k2, wm_under_h, wm_over_h;
+	/* settings daylight_substeps / leaf_energy_balance (rhessys_fates.F90 daylight_steps).
+	   n_sub: daylight flux sub-steps (1 = one daylight-mean step); leb: 1 = leaf temperature
+	   from the canopy energy balance. Diurnal shape: cos(zenith) = cz_a + cz_b cos(hour angle),
+	   sunset hour angle hhalf (rad); daily tmax, tmin (K) for the temperature cycle.
+	   Energy balance: ga = overstory aerodynamic conductance (m/s, legacy compute_ra_overstory
+	   with today's wind), ldown = daylight-mean downwelling longwave (W/m2) */
+	double	n_sub, leb;
+	double	cz_a, cz_b, hhalf;
+	double	tmax, tmin;
+	double	ga, ldown;
 };
 
 /*--------------------------------------------------------------------------*/
@@ -170,6 +181,16 @@ struct veg_out {
 	/* -demog_legacy_roots: site root C (fine root + belowground sapwood and structure of all
 	   cohorts, kgC/m2), the FATES counterpart of legacy frootc + live_crootc + dead_crootc */
 	double	rootc_m2;
+	/* settings daylight_substeps / leaf_energy_balance: daylight sub-steps run today (0 = the
+	   original single daylight step) and, per sub-step, canopy conductance (m/s), canopy-absorbed
+	   shortwave (W/m2), air temperature (C), air VPD (Pa), latent heat flux from the leaf energy
+	   balance (W/m2; 0 without it) and leaf temperature (C; = air without it). Diagnostics of the
+	   leaf energy balance today: largest |residual| (W/m2), photosynthesis passes, daylight
+	   time-mean leaf - air temperature (K) */
+	double	n_sub;
+	double	sub_gc[VEG_NSUB_MAX], sub_swabs[VEG_NSUB_MAX], sub_t[VEG_NSUB_MAX], sub_vpd[VEG_NSUB_MAX];
+	double	sub_le[VEG_NSUB_MAX], sub_tleaf[VEG_NSUB_MAX];
+	double	leb_resid, leb_passes, leb_dt;
 };
 
 /* Model time (FATES SetFatesTime); day_of_year is 1-based (1 = 1 Jan) as in CLM. */
