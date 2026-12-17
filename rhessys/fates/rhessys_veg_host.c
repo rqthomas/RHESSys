@@ -1050,7 +1050,8 @@ static void read_host_restart(const char *file)
 	        && (sz != (int) offsetof(struct veg_out, n_sub))
 	        && (sz != (int) offsetof(struct veg_out, gr_tdd))
 	        && (sz != (int) offsetof(struct veg_out, cr_cover))
-	        && (sz != (int) offsetof(struct veg_out, n_fix)))
+	        && (sz != (int) offsetof(struct veg_out, n_fix))
+	        && (sz != (int) offsetof(struct veg_out, resp_excess)))
 	    || (fread(&mdl, sizeof(double), 1, f) != 1) || (fread(&refd, sizeof(int), 1, f) != 1)) {
 		fprintf(stderr, "FATAL ERROR: FATES host restart %s does not match this run\n", file);
 		exit(EXIT_FAILURE);
@@ -1061,7 +1062,8 @@ static void read_host_restart(const char *file)
 		if ((fread(&pid, sizeof(int), 1, f) != 1) || (pid != site_pid[s])
 		    || (memset(&site_out[s], 0, sizeof(struct veg_out)) == NULL)
 		    /* pre-Phase-6 sidecars stop before fire_c (the per-day disturbance
-		       fluxes, zero-filled here); pre-fixation sidecars stop before n_fix */
+		       fluxes, zero-filled here); pre-fixation sidecars stop before n_fix;
+		       pre-resp_excess sidecars stop before resp_excess (recomputed daily) */
 		    || (fread(&site_out[s], (size_t) sz, 1, f) != 1)
 		    || (fread(&site_nh4[s], sizeof(double), 1, f) != 1)
 		    || (fread(&site_no3[s], sizeof(double), 1, f) != 1)) {
