@@ -142,7 +142,7 @@ Bankfull discharge Q_bf comes from Manning's equation on the stream-table geomet
 benthic_POC benthic_PON benthic_sed POC_deposit POC_entrain sed_deposit sed_entrain Frag_C Frag_N
 DOM_dec_C N_mineral stream_CO2 stream_denitrif stream_nitrif H_L w_wet DOCr_out DONr_out
 lateral_DOCr lateral_DONr DOMr_dec_C benthic_FPOC benthic_FPON FPOM_prod_C Bed_resp_C
-CPOC_out CPON_out benthic_SPOC SPOC_out
+CPOC_out CPON_out benthic_SPOC SPOC_out benthic_SPON SPON_out
 ```
 
 Bed stores are kg; fluxes kg/day; H_L m/day; w_wet m. A daily C, N and sediment mass balance is checked per reach and reported on stderr if it does not close.
