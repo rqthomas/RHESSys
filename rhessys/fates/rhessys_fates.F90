@@ -142,6 +142,8 @@ module rhessys_fates
       ! settings canopy_radiation_water (see struct veg_out)
       real(c_double) :: cr_cover
       real(c_double) :: cr_fabd(VEG_NSWB), cr_fabi(VEG_NSWB)
+      ! diagnostic: excess respiration of the latest daily allocation (kgC/m2/day)
+      real(c_double) :: resp_excess
    end type veg_out_t
 
    type, bind(C) :: veg_time_t
@@ -1994,10 +1996,15 @@ subroutine nutrient_out(s, out)
    real(r8) :: f, tot, bio, lit, seed
 
    out%ncap = 0.0_r8
+   out%resp_excess = 0.0_r8
    cpatch => fates%sites(s)%oldest_patch
    do while (associated(cpatch))
       ccohort => cpatch%tallest
       do while (associated(ccohort))
+         if (.not. ccohort%isnew) then
+            if (abs(ccohort%resp_excess_hold) < 1.0e30_r8) &
+               out%resp_excess = out%resp_excess + ccohort%resp_excess_hold * ccohort%n * area_inv
+         end if
          if (nlegacy) then
             out%ncap = out%ncap + n_claim(ccohort) * ccohort%n * area_inv * 1000.0_r8 * 86400.0_r8
          else

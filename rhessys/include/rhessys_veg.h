@@ -205,6 +205,10 @@ struct veg_out {
 	   fraction x fabd / fabi); with sub-steps incident-flux-weighted daylight means */
 	double	cr_cover;
 	double	cr_fabd[VEG_NSWB], cr_fabi[VEG_NSWB];
+	/* diagnostic: FATES excess respiration of the latest daily allocation (sum over cohorts of
+	   resp_excess_hold x n / site area; kgC/m2/day): C that N-limited growth could not use and
+	   storage could not hold; already removed from FATES NPP, not from GPP */
+	double	resp_excess;
 };
 
 /* Model time (FATES SetFatesTime); day_of_year is 1-based (1 = 1 Jan) as in CLM. */

@@ -173,7 +173,7 @@ static long		wb_n = 0, wb_big = 0;
 static FILE		*fbasin = NULL, *fflux = NULL;
 static long		bday = -1;
 static struct date	bdate;
-static double		b_area, b_gpp_f, b_gpp_l, b_tf, b_tleg, b_tact, b_lai_f, b_lai_l,
+static double		b_rx, b_area, b_gpp_f, b_gpp_l, b_tf, b_tleg, b_tact, b_lai_f, b_lai_l,
 			b_btran, b_gc, b_sw, b_wbmax, b_bio, b_lit, b_fleaf, b_fcwd, b_rlit, b_rlitbg;
 static long		b_n;
 /* psi tracking: patch.psi vs the same call on the adaptor's rebuilt patch.S */
@@ -1672,7 +1672,7 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		fprintf(fbasin, "year,month,day,n_sites,gpp_fates,gpp_legacy,transp_fates,"
 			"transp_legacy_demand,transp_actual,lai_fates,lai_legacy,btran,gc_canopy,"
 			"swabs_canopy,wb_absmax,biomass_c,litter_c,fates_leaf_litter_c,fates_ag_cwd_c,"
-			"rhessys_litter_c,rhessys_litter_bg_c\n");
+			"rhessys_litter_c,rhessys_litter_bg_c,resp_excess\n");
 	sprintf(cohort_file, "%s_fates_cohorts.csv",
 		(command_line[0].output_prefix != NULL) ? command_line[0].output_prefix : "rhessys");
 	sprintf(path2, "%s_fates_flux.csv",
@@ -2324,17 +2324,17 @@ void veg_host_transpiration(struct zone_object *zone, struct patch_object *patch
 static void flush_basin_day(void)
 {
 	if ((fbasin != NULL) && (b_n > 0) && (b_area > 0.0))
-		fprintf(fbasin, "%ld,%ld,%ld,%ld,%.6f,%.6f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3e,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f\n",
+		fprintf(fbasin, "%ld,%ld,%ld,%ld,%.6f,%.6f,%.5f,%.5f,%.5f,%.4f,%.4f,%.4f,%.4f,%.3f,%.3e,%.5f,%.5f,%.5f,%.5f,%.5f,%.5f,%.6f\n",
 			bdate.year, bdate.month, bdate.day, b_n,
 			1000.0 * b_gpp_f / b_area, 1000.0 * b_gpp_l / b_area,		/* gC/m2/day */
 			1000.0 * b_tf / b_area, 1000.0 * b_tleg / b_area,		/* mm/day */
 			1000.0 * b_tact / b_area, b_lai_f / b_area, b_lai_l / b_area,
 			b_btran / b_area, 1000.0 * b_gc / b_area, b_sw / b_area, b_wbmax,
 			b_bio / b_area, b_lit / b_area, b_fleaf / b_area, b_fcwd / b_area,
-			b_rlit / b_area, b_rlitbg / b_area);
+			b_rlit / b_area, b_rlitbg / b_area, 1000.0 * b_rx / b_area);	/* resp_excess gC/m2/day */
 	b_area = b_gpp_f = b_gpp_l = b_tf = b_tleg = b_tact = b_lai_f = b_lai_l = 0.0;
 	b_btran = b_gc = b_sw = b_wbmax = b_bio = b_lit = 0.0;
-	b_fleaf = b_fcwd = b_rlit = b_rlitbg = 0.0;
+	b_fleaf = b_fcwd = b_rlit = b_rlitbg = b_rx = 0.0;
 	b_n = 0;
 }
 
@@ -2398,6 +2398,7 @@ void veg_host_daily_end(struct zone_object *zone, struct patch_object *patch,
 	b_area += a;
 	b_n++;
 	b_gpp_f += a * (o[0].gpp_day + o[0].gpp_night);
+	b_rx += a * o[0].resp_excess;
 	b_gpp_l += a * gpp_l;
 	b_tf += a * site_tf[site - 1];
 	b_tleg += a * site_tleg[site - 1];
