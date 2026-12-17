@@ -60,7 +60,8 @@ void	output_stream_routing(
 	/*	         lateral_DOCr lateral_DONr DOMr_dec_C (kg/day),	*/
 	/*	         benthic_FPOC benthic_FPON (kg), FPOM_prod_C	*/
 	/*	         Bed_resp_C CPOC_out CPON_out (kg/day),		*/
-	/*	         benthic_SPOC (kg), SPOC_out (kg/day)		*/
+	/*	         benthic_SPOC (kg), SPOC_out (kg/day),		*/
+	/*	         benthic_SPON (kg), SPON_out (kg/day)		*/
 	/*	With -strtemp: T_mean T_lat T_up T_gw T_sub (C;		*/
 	/*	         -9999 = no flow), shade (0-1), pai_rip (m2/m2),	*/
 	/*	         H_sw H_lw H_evap H_sens (kJ/m2/day),		*/
@@ -104,7 +105,7 @@ void	output_stream_routing(
 	/* in-stream processing (-strbgc): streambed stores kg, fluxes kg/day, H_L m/day, w_wet m;
 	   DOC_out/DON_out above are the labile pool, DOCr_out/DONr_out the refractory pool */
 	if (command_line[0].stream_bgc_flag == 1)
-		fprintf(outfile, " %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e %f %e %e %e %e %e %e %e %e %e %e %e %e %e",
+		fprintf(outfile, " %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e %f %e %e %e %e %e %e %e %e %e %e %e %e %e %e %e",
 			stream_network[0].benthic_POC, stream_network[0].benthic_PON, stream_network[0].benthic_sed,
 			stream_network[0].POC_deposit, stream_network[0].POC_entrain,
 			stream_network[0].sed_deposit, stream_network[0].sed_entrain,
@@ -118,7 +119,8 @@ void	output_stream_routing(
 			stream_network[0].benthic_FPOC, stream_network[0].benthic_FPON,
 			stream_network[0].FPOM_prod_C, stream_network[0].Bed_resp_C,
 			stream_network[0].CPOC_out, stream_network[0].CPON_out,
-			stream_network[0].benthic_SPOC, stream_network[0].SPOC_out);
+			stream_network[0].benthic_SPOC, stream_network[0].SPOC_out,
+			stream_network[0].benthic_SPON, stream_network[0].SPON_out);
 	/* stream temperature (-strtemp): C, 0-1, m2/m2, kJ/m2/day, m3/day */
 	if (command_line[0].stream_temp_flag == 1)
 		fprintf(outfile, " %f %f %f %f %f %f %f %f %f %f %f %e %e",
