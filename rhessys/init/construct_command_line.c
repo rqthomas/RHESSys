@@ -101,6 +101,7 @@ struct	command_line_object	*construct_command_line(
 	command_line[0].demog_leb = 0;
 	command_line[0].demog_grad = 0;
 	command_line[0].demog_canopy = 0;
+	command_line[0].demog_evg_on = 0;
 	command_line[0].demog_mdist_frac = -1.0;
 	command_line[0].demog_browse_rate = 0.0;
 	command_line[0].demog_browse_height = 0.0;

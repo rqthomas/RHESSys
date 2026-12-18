@@ -125,6 +125,9 @@ struct veg_bc {
 	double	cz_a, cz_b, hhalf;
 	double	tmax, tmin;
 	double	ga, ldown;
+	/* settings evergreen_seasonal: today's elongation factor (0-1) of the evergreen PFTs
+	   (legacy-style autumn needle drop and spring flush); < 0 = off (FATES default) */
+	double	evg_elong;
 };
 
 /*--------------------------------------------------------------------------*/

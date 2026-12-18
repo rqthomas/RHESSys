@@ -507,7 +507,38 @@
         currentSite%grow_deg_days = currentSite%grow_deg_days + temp_in_C
      endif
  
-@@ -2139,7 +2166,10 @@
+@@ -1434,6 +1461,9 @@
+           case (ievergreen)
+              ! Evergreen, ensure that elongation factor is always one.
+              currentSite%elong_factor(ipft) = 1.0_r8
++             ! RHESSys host patch (rhessys_host_evg_seasonal): host-set seasonal factor
++             if (currentSite%host_evg_elong >= 0.0_r8) &
++                currentSite%elong_factor(ipft) = min(currentSite%host_evg_elong, 1.0_r8)
+           case (ihard_season_decid)
+              ! Cold-deciduous. Define elongation factor based on cold status
+              select case (currentSite%cstatus)
+@@ -1588,6 +1618,20 @@
+           call bdead_allom( target_agw_c, target_bgw_c, target_sapw_c, &
+                currentCohort%pft, target_struct_c)
+ 
++          ! RHESSys host patch (rhessys_host_evg_seasonal): legacy-style evergreen needle
++          ! phenology. The host lowers the evergreen elongation factor in autumn and raises
++          ! it in spring. Leaves above today's target are dropped (with the usual nutrient
++          ! retranslocation). Spring regrowth is ordinary allocation from the day's carbon
++          ! gain toward the rising target (the drop is not replaced as turnover, see
++          ! PRTAllometricCNPMod); storage is not flushed, so shaded cohorts regrow only
++          ! what they can pay for. Status stays leaves_on.
++          if ( prt_params%phen_leaf_habit(ipft) == ievergreen .and. &
++               currentSite%host_evg_elong >= 0.0_r8 ) then
++             if ( leaf_c > target_leaf_c * (1.0_r8 + 1.0e-9_r8) ) then
++                call PRTDeciduousTurnover(currentCohort%prt, ipft, leaf_organ, &
++                     1.0_r8 - target_leaf_c / leaf_c)
++             end if
++          end if
+ 
+           ! A.  This is time to switch to (COLD or DROUGHT) LEAF ON
+           flush_block: if (is_flushing_time) then
+@@ -2139,7 +2183,10 @@
         ! for each element loop since the site_seed_rain is resent and updated for each element loop iteration
         do pft = 1,numpft
            site_mass%seed_out = site_mass%seed_out + site_seed_rain(pft)*site_disp_frac(pft) ![kg/site/day]
@@ -519,7 +550,7 @@
         end do
  
      end do el_loop
-@@ -3031,16 +3061,16 @@
+@@ -3031,16 +3078,16 @@
                    prt_params%allom_agb_frac(pft)
  
               site_mass%wood_product_harvest(pft) = site_mass%wood_product_harvest(pft) + &
@@ -539,7 +570,7 @@
  
               ! Add AG wood to litter from indirect anthro sources
  
-@@ -3052,6 +3082,18 @@
+@@ -3052,6 +3099,18 @@
                    (struct_m + sapw_m) * SF_val_CWD_frac_adj(c) * (dead_n_natural+dead_n_ilogging) * &
                    currentPatch%area * prt_params%allom_agb_frac(pft)
  
@@ -558,7 +589,7 @@
            else
  
               litt%ag_cwd_in(c) = litt%ag_cwd_in(c) + (struct_m + sapw_m) * &
-@@ -3218,6 +3260,15 @@
+@@ -3218,6 +3277,15 @@
  
      do c = 1,ncwd
  
@@ -574,7 +605,7 @@
         litt%ag_cwd_frag(c)   = litt%ag_cwd(c) * SF_val_max_decomp(c) * &
               years_per_day * fragmentation_scaler(soil_layer_index)
  
-@@ -3234,6 +3285,16 @@
+@@ -3234,6 +3302,16 @@
  
      do dcmpy = 1,ndcmpy
  
@@ -713,7 +744,7 @@
            ! and can now be safely zero'd
 --- a/main/EDTypesMod.F90
 +++ b/main/EDTypesMod.F90
-@@ -321,6 +321,11 @@
+@@ -321,6 +321,16 @@
  
    type, public :: ed_site_type
       
@@ -721,6 +752,11 @@
 +     ! fates_mort_disturb_frac (share of canopy mortality that creates a new disturbed patch);
 +     ! < 0 = use the parameter. Set by the host each run (not in the restart file).
 +     real(r8) :: host_mort_disturb_frac = -1.0_r8
++
++     ! RHESSys host patch (rhessys_host_evg_seasonal, 2026-12-17): today's elongation factor
++     ! (0-1) for evergreen PFTs, the legacy-style seasonal needle drop and spring flush;
++     ! < 0 = off (evergreen factor 1, FATES default). Set by the host each day.
++     real(r8) :: host_evg_elong = -1.0_r8
 +
       ! POINTERS  
       type (fates_patch_type), pointer :: oldest_patch => null()   ! pointer to oldest patch at the site  
@@ -738,20 +774,28 @@
              temp_cohort%dbh         = c_dbh
 --- a/parteh/PRTAllometricCNPMod.F90
 +++ b/parteh/PRTAllometricCNPMod.F90
-@@ -247,6 +247,12 @@
+@@ -64,6 +64,7 @@
+   use FatesConstantsMod   , only : TRS_no_seedling_dyn
+   use FatesConstantsMod   , only : min_max_dbh_for_trees
+   use FatesConstantsMod   , only : ievergreen
++  use PRTLossFluxesMod   , only : host_evg_seasonal
+   use PRTParametersMod    , only : prt_params
+   use FatesConstantsMod   , only : leaves_on,leaves_off
+   use FatesConstantsMod   , only : leaves_shedding
+@@ -246,6 +247,12 @@
+   ! scheme will remove biomass from roots without restriction if the
    ! l2fr is getting smaller.
    logical, parameter :: use_unrestricted_contraction = .true.
- 
++
 +  ! RHESSys host patch (rhessys_host_l2fr_max, 2026-10-24): upper bound on the dynamic leaf-to-fineroot
 +  ! ratio. The PID update below only has a floor (l2fr_min); in plants that stay N-limited with full C
 +  ! storage it raises l2fr without limit, and the fine roots then take all the C (no stem growth).
 +  ! Set by the host (-demog_l2fr_max); <= 0 = no bound (stock FATES).
 +  real(r8), public :: host_l2fr_max = -1.0_r8
-+
+ 
    ! -------------------------------------------------------------------------------------
    ! This is the core type that holds this specific
-   ! plant reactive transport (PRT) module
-@@ -866,6 +872,7 @@
+@@ -866,6 +873,7 @@
      ! now carbon gain, such as newly recruited plants in a dark understory
  
      l2fr = max(l2fr_min, l2fr + l2fr_delta)
@@ -759,6 +803,42 @@
  
      ! Find the updated target fineroot biomass
      call bfineroot(dbh,ipft,canopy_trim, l2fr, elongf_fnrt, target_c(fnrt_organ),target_dcdd(fnrt_organ))
+@@ -1047,6 +1055,12 @@
+              (prt_params%phen_leaf_habit(ipft) /= ievergreen) ) &
+             .and. (i_org == leaf_organ)) cycle
+ 
++       ! RHESSys host patch (rhessys_host_evg_seasonal): with the seasonal evergreen drop,
++       ! continuous leaf turnover is off and all leaf turnover is the seasonal drop, which
++       ! must not be replaced (as for deciduous drop above); leaf deficits are still filled
++       ! from the day's carbon gain in the priority loop below
++       if( host_evg_seasonal .and. (i_org == leaf_organ) ) cycle
++
+        ! The priority code associated with this organ
+        priority_code = int(prt_params%alloc_priority(ipft, ii))
+ 
+--- a/parteh/PRTLossFluxesMod.F90
++++ b/parteh/PRTLossFluxesMod.F90
+@@ -34,6 +34,10 @@
+   implicit none
+   private
+ 
++  ! RHESSys host patch (rhessys_host_evg_seasonal): .true. when the host runs the seasonal
++  ! evergreen needle drop, which replaces the continuous evergreen leaf turnover
++  logical, public :: host_evg_seasonal = .false.
++
+   ! -------------------------------------------------------------------------------------
+   ! These modules house the public functions that handle all things
+   ! related to loss fluxes.  They broadly cover the two types of turnover;
+@@ -757,7 +761,8 @@
+       ! Only evergreens have maintenance turnover (must also change trimming logic
+       ! if we want to change this)
+       ! -------------------------------------------------------------------------------------
+-      if ( leaf_long > nearzero .and. prt_params%phen_leaf_habit(ipft) == ievergreen ) then
++      if ( leaf_long > nearzero .and. prt_params%phen_leaf_habit(ipft) == ievergreen &
++           .and. .not. host_evg_seasonal ) then
+          
+          if(is_drought) then
+             base_turnover(leaf_organ) = years_per_day / &
 --- a/radiation/FatesNormanRadMod.F90
 +++ b/radiation/FatesNormanRadMod.F90
 @@ -91,6 +91,11 @@
