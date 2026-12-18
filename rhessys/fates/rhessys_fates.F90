@@ -1550,6 +1550,9 @@ subroutine mort_accumulate(nsites)
    real(r8) :: nm2, ctot, leafc, fnrtc, storec, mr
    integer  :: s, ft, il, io
    real(r8) :: cum(4, numpft, 2)
+   ! per-site partial sums, filled in parallel over sites and then added in site order, so the
+   ! diagnostic does not depend on the thread count (this loop was serial: ~40 % of the FATES step at 8 threads)
+   real(r8), allocatable, save :: wk_m(:,:,:,:), wk_a(:,:,:,:), wk_n(:,:,:), wk_j(:,:,:)
 
    if (len_trim(mort_file) == 0) return
    if (.not. allocated(mort_acc)) then
@@ -1573,7 +1576,12 @@ subroutine mort_accumulate(nsites)
    end if
    mort_ndays = mort_ndays + 1
    if (hlm_current_month == 7) alloc_jul_days = alloc_jul_days + 1
+   if (.not. allocated(wk_m)) allocate(wk_m(nmd, numpft, 2, nsites), wk_a(2, n_aorg, numpft, nsites), &
+        wk_n(2, numpft, nsites), wk_j(2, numpft, nsites))
+   !$omp parallel do schedule(dynamic, 4) default(shared) &
+   !$omp private(s, cpatch, ccohort, ft, il, nm2, ctot, leafc, fnrtc, storec, mr, io)
    do s = 1, nsites
+      wk_m(:,:,:,s) = 0.0_r8; wk_a(:,:,:,s) = 0.0_r8; wk_n(:,:,s) = 0.0_r8; wk_j(:,:,s) = 0.0_r8
       cpatch => fates%sites(s)%oldest_patch
       do while (associated(cpatch))
          ccohort => cpatch%tallest
@@ -1587,7 +1595,7 @@ subroutine mort_accumulate(nsites)
             ctot = leafc + fnrtc + storec + ccohort%prt%GetState(sapw_organ, carbon12_element) + &
                    ccohort%prt%GetState(struct_organ, carbon12_element) + &
                    ccohort%prt%GetState(repro_organ, carbon12_element)
-            associate(a => mort_acc(:, ft, il))
+            associate(a => wk_m(:, ft, il, s))
             a(1) = a(1) + nm2
             a(2) = a(2) + nm2 * ctot
             a(3) = a(3) + nm2 * fin(ccohort%npp_acc_hold) / 365.0_r8
@@ -1609,17 +1617,17 @@ subroutine mort_accumulate(nsites)
             if (.not. ccohort%isnew) mr = (fin(ccohort%bmort) + fin(ccohort%cmort) + fin(ccohort%hmort) + &
                  fin(ccohort%frmort) + fin(ccohort%smort) + fin(ccohort%asmort) + fin(ccohort%dgmort)) / 365.0_r8
             do io = 1, n_aorg
-               alloc_acc(1, io, ft) = alloc_acc(1, io, ft) + nm2 * fin(ccohort%prt%GetTurnover(aorg(io), carbon12_element))
-               alloc_acc(2, io, ft) = alloc_acc(2, io, ft) + nm2 * ccohort%prt%GetState(aorg(io), carbon12_element) * mr
+               wk_a(1, io, ft, s) = wk_a(1, io, ft, s) + nm2 * fin(ccohort%prt%GetTurnover(aorg(io), carbon12_element))
+               wk_a(2, io, ft, s) = wk_a(2, io, ft, s) + nm2 * ccohort%prt%GetState(aorg(io), carbon12_element) * mr
             end do
             if (cnp_coupled) then
-               alloc_nst(1, ft) = alloc_nst(1, ft) + nm2 * ccohort%prt%GetState(store_organ, nitrogen_element)
-               alloc_nst(2, ft) = alloc_nst(2, ft) + nm2 * &
+               wk_n(1, ft, s) = wk_n(1, ft, s) + nm2 * ccohort%prt%GetState(store_organ, nitrogen_element)
+               wk_n(2, ft, s) = wk_n(2, ft, s) + nm2 * &
                     ccohort%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
             end if
             if (hlm_current_month == 7) then
-               alloc_jul(1, ft) = alloc_jul(1, ft) + ccohort%treelai * ccohort%c_area * area_inv
-               alloc_jul(2, ft) = alloc_jul(2, ft) + nm2 * leafc
+               wk_j(1, ft, s) = wk_j(1, ft, s) + ccohort%treelai * ccohort%c_area * area_inv
+               wk_j(2, ft, s) = wk_j(2, ft, s) + nm2 * leafc
             end if
             if (cnp_coupled) then
                if (ccohort%cnp_limiter == 1) a(12) = a(12) + nm2 * ctot
@@ -1633,6 +1641,13 @@ subroutine mort_accumulate(nsites)
          end do
          cpatch => cpatch%younger
       end do
+   end do
+   !$omp end parallel do
+   do s = 1, nsites
+      mort_acc  = mort_acc  + wk_m(:,:,:,s)
+      alloc_acc = alloc_acc + wk_a(:,:,:,s)
+      alloc_nst = alloc_nst + wk_n(:,:,s)
+      alloc_jul = alloc_jul + wk_j(:,:,s)
    end do
 contains
    real(r8) function fin(x)
