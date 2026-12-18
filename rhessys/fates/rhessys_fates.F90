@@ -266,6 +266,7 @@ module rhessys_fates
    logical, save :: mort_first = .true.
    integer, save :: mort_year = -1, mort_ndays = 0
    real(r8), allocatable, save :: mort_acc(:,:,:)      ! (nmd, pft, layer)
+   real(r8), allocatable, save :: wk_m(:,:,:,:), wk_a(:,:,:,:), wk_n(:,:,:), wk_j(:,:,:)  ! per-site daily partials (mort_site_accumulate)
    real(r8), allocatable, save :: term_base(:,:,:)     ! (3 types + imort, pft, layer) cumulative at year start
    ! Annual organ C budget (<output prefix>_fates_alloc.csv), site mean by PFT, organs leaf, fine
    ! root, sapwood, structure, storage, reproduction: production = stock change + turnover + C lost
@@ -1254,9 +1255,12 @@ subroutine rhessys_veg_do_all(nsites, bcs, outs) bind(C, name=_VEG_DO_ALL)
    type(veg_out_t), intent(inout) :: outs(nsites)
    integer(c_int) :: s
    if (len_trim(cb_file) > 0) call cb_write(int(nsites))
+   if (len_trim(mort_file) > 0 .and. .not. allocated(wk_m)) allocate(wk_m(nmd, numpft, 2, nsites), &
+        wk_a(2, n_aorg, numpft, nsites), wk_n(2, numpft, nsites), wk_j(2, numpft, nsites))
    !$omp parallel do schedule(dynamic, 4) default(shared) private(s)
    do s = 1, nsites
       call rhessys_veg_do(s, bcs(s), outs(s))
+      if (len_trim(mort_file) > 0) call mort_site_accumulate(s)
    end do
    !$omp end parallel do
    call mort_accumulate(int(nsites))
@@ -1543,16 +1547,14 @@ subroutine mort_write(nsites)
    term_base = cum
 end subroutine mort_write
 
+! Daily mortality/allocation diagnostic, part 2 (serial, after the site loop): first-call
+! and year-end bookkeeping, then today's per-site partial sums (mort_site_accumulate,
+! filled in the parallel site loop) added in site order, so the diagnostic does not
+! depend on the thread count.
 subroutine mort_accumulate(nsites)
    integer, intent(in) :: nsites
-   type(fates_patch_type),  pointer :: cpatch
-   type(fates_cohort_type), pointer :: ccohort
-   real(r8) :: nm2, ctot, leafc, fnrtc, storec, mr
-   integer  :: s, ft, il, io
+   integer  :: s
    real(r8) :: cum(4, numpft, 2)
-   ! per-site partial sums, filled in parallel over sites and then added in site order, so the
-   ! diagnostic does not depend on the thread count (this loop was serial: ~40 % of the FATES step at 8 threads)
-   real(r8), allocatable, save :: wk_m(:,:,:,:), wk_a(:,:,:,:), wk_n(:,:,:), wk_j(:,:,:)
 
    if (len_trim(mort_file) == 0) return
    if (.not. allocated(mort_acc)) then
@@ -1576,78 +1578,83 @@ subroutine mort_accumulate(nsites)
    end if
    mort_ndays = mort_ndays + 1
    if (hlm_current_month == 7) alloc_jul_days = alloc_jul_days + 1
-   if (.not. allocated(wk_m)) allocate(wk_m(nmd, numpft, 2, nsites), wk_a(2, n_aorg, numpft, nsites), &
-        wk_n(2, numpft, nsites), wk_j(2, numpft, nsites))
-   !$omp parallel do schedule(dynamic, 4) default(shared) &
-   !$omp private(s, cpatch, ccohort, ft, il, nm2, ctot, leafc, fnrtc, storec, mr, io)
-   do s = 1, nsites
-      wk_m(:,:,:,s) = 0.0_r8; wk_a(:,:,:,s) = 0.0_r8; wk_n(:,:,s) = 0.0_r8; wk_j(:,:,s) = 0.0_r8
-      cpatch => fates%sites(s)%oldest_patch
-      do while (associated(cpatch))
-         ccohort => cpatch%tallest
-         do while (associated(ccohort))
-            ft = ccohort%pft
-            il = min(max(ccohort%canopy_layer, 1), 2)
-            nm2 = ccohort%n * area_inv                       ! plants per m2 of site
-            leafc  = ccohort%prt%GetState(leaf_organ,  carbon12_element)
-            fnrtc  = ccohort%prt%GetState(fnrt_organ,  carbon12_element)
-            storec = ccohort%prt%GetState(store_organ, carbon12_element)
-            ctot = leafc + fnrtc + storec + ccohort%prt%GetState(sapw_organ, carbon12_element) + &
-                   ccohort%prt%GetState(struct_organ, carbon12_element) + &
-                   ccohort%prt%GetState(repro_organ, carbon12_element)
-            associate(a => wk_m(:, ft, il, s))
-            a(1) = a(1) + nm2
-            a(2) = a(2) + nm2 * ctot
-            a(3) = a(3) + nm2 * fin(ccohort%npp_acc_hold) / 365.0_r8
-            ! today's recruits have no mortality rates yet (FATES leaves hmort
-            ! uninitialised until their first mortality_rates call)
-            if (.not. ccohort%isnew) then
-            a(4)  = a(4)  + nm2 * ctot * fin(ccohort%bmort)  / 365.0_r8
-            a(5)  = a(5)  + nm2 * ctot * fin(ccohort%cmort)  / 365.0_r8
-            a(6)  = a(6)  + nm2 * ctot * fin(ccohort%hmort)  / 365.0_r8
-            a(7)  = a(7)  + nm2 * ctot * fin(ccohort%frmort) / 365.0_r8
-            a(8)  = a(8)  + nm2 * ctot * fin(ccohort%smort)  / 365.0_r8
-            a(9)  = a(9)  + nm2 * ctot * fin(ccohort%asmort) / 365.0_r8
-            a(10) = a(10) + nm2 * ctot * fin(ccohort%dgmort) / 365.0_r8
-            end if
-            a(11) = a(11) + nm2 * storec
-            a(14) = a(14) + nm2 * ctot
-            a(18) = a(18) + nm2 * leafc
-            mr = 0.0_r8
-            if (.not. ccohort%isnew) mr = (fin(ccohort%bmort) + fin(ccohort%cmort) + fin(ccohort%hmort) + &
-                 fin(ccohort%frmort) + fin(ccohort%smort) + fin(ccohort%asmort) + fin(ccohort%dgmort)) / 365.0_r8
-            do io = 1, n_aorg
-               wk_a(1, io, ft, s) = wk_a(1, io, ft, s) + nm2 * fin(ccohort%prt%GetTurnover(aorg(io), carbon12_element))
-               wk_a(2, io, ft, s) = wk_a(2, io, ft, s) + nm2 * ccohort%prt%GetState(aorg(io), carbon12_element) * mr
-            end do
-            if (cnp_coupled) then
-               wk_n(1, ft, s) = wk_n(1, ft, s) + nm2 * ccohort%prt%GetState(store_organ, nitrogen_element)
-               wk_n(2, ft, s) = wk_n(2, ft, s) + nm2 * &
-                    ccohort%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
-            end if
-            if (hlm_current_month == 7) then
-               wk_j(1, ft, s) = wk_j(1, ft, s) + ccohort%treelai * ccohort%c_area * area_inv
-               wk_j(2, ft, s) = wk_j(2, ft, s) + nm2 * leafc
-            end if
-            if (cnp_coupled) then
-               if (ccohort%cnp_limiter == 1) a(12) = a(12) + nm2 * ctot
-               if (ccohort%cnp_limiter == 2) a(13) = a(13) + nm2 * ctot
-               if (fin(ccohort%daily_n_demand) > 0.0_r8) a(15) = a(15) + nm2 * fin(ccohort%daily_n_demand)
-               a(16) = a(16) + nm2 * fin(ccohort%daily_n_gain)
-               a(17) = a(17) + nm2 * fin(ccohort%daily_c_efflux)
-            end if
-            end associate
-            ccohort => ccohort%shorter
-         end do
-         cpatch => cpatch%younger
-      end do
-   end do
-   !$omp end parallel do
    do s = 1, nsites
       mort_acc  = mort_acc  + wk_m(:,:,:,s)
       alloc_acc = alloc_acc + wk_a(:,:,:,s)
       alloc_nst = alloc_nst + wk_n(:,:,s)
       alloc_jul = alloc_jul + wk_j(:,:,s)
+   end do
+end subroutine mort_accumulate
+
+!-------------------------------------------------------------------------------
+! Daily mortality/allocation diagnostic, part 1: site s's partial sums for today, called
+! in the parallel site loop right after the site's step (its cohorts are still in cache).
+!-------------------------------------------------------------------------------
+subroutine mort_site_accumulate(s)
+   integer, intent(in) :: s
+   type(fates_patch_type),  pointer :: cpatch
+   type(fates_cohort_type), pointer :: ccohort
+   real(r8) :: nm2, ctot, leafc, fnrtc, storec, mr
+   integer  :: ft, il, io
+   wk_m(:,:,:,s) = 0.0_r8; wk_a(:,:,:,s) = 0.0_r8; wk_n(:,:,s) = 0.0_r8; wk_j(:,:,s) = 0.0_r8
+   cpatch => fates%sites(s)%oldest_patch
+   do while (associated(cpatch))
+      ccohort => cpatch%tallest
+      do while (associated(ccohort))
+         ft = ccohort%pft
+         il = min(max(ccohort%canopy_layer, 1), 2)
+         nm2 = ccohort%n * area_inv                       ! plants per m2 of site
+         leafc  = ccohort%prt%GetState(leaf_organ,  carbon12_element)
+         fnrtc  = ccohort%prt%GetState(fnrt_organ,  carbon12_element)
+         storec = ccohort%prt%GetState(store_organ, carbon12_element)
+         ctot = leafc + fnrtc + storec + ccohort%prt%GetState(sapw_organ, carbon12_element) + &
+                ccohort%prt%GetState(struct_organ, carbon12_element) + &
+                ccohort%prt%GetState(repro_organ, carbon12_element)
+         associate(a => wk_m(:, ft, il, s))
+         a(1) = a(1) + nm2
+         a(2) = a(2) + nm2 * ctot
+         a(3) = a(3) + nm2 * fin(ccohort%npp_acc_hold) / 365.0_r8
+         ! today's recruits have no mortality rates yet (FATES leaves hmort
+         ! uninitialised until their first mortality_rates call)
+         if (.not. ccohort%isnew) then
+         a(4)  = a(4)  + nm2 * ctot * fin(ccohort%bmort)  / 365.0_r8
+         a(5)  = a(5)  + nm2 * ctot * fin(ccohort%cmort)  / 365.0_r8
+         a(6)  = a(6)  + nm2 * ctot * fin(ccohort%hmort)  / 365.0_r8
+         a(7)  = a(7)  + nm2 * ctot * fin(ccohort%frmort) / 365.0_r8
+         a(8)  = a(8)  + nm2 * ctot * fin(ccohort%smort)  / 365.0_r8
+         a(9)  = a(9)  + nm2 * ctot * fin(ccohort%asmort) / 365.0_r8
+         a(10) = a(10) + nm2 * ctot * fin(ccohort%dgmort) / 365.0_r8
+         end if
+         a(11) = a(11) + nm2 * storec
+         a(14) = a(14) + nm2 * ctot
+         a(18) = a(18) + nm2 * leafc
+         mr = 0.0_r8
+         if (.not. ccohort%isnew) mr = (fin(ccohort%bmort) + fin(ccohort%cmort) + fin(ccohort%hmort) + &
+              fin(ccohort%frmort) + fin(ccohort%smort) + fin(ccohort%asmort) + fin(ccohort%dgmort)) / 365.0_r8
+         do io = 1, n_aorg
+            wk_a(1, io, ft, s) = wk_a(1, io, ft, s) + nm2 * fin(ccohort%prt%GetTurnover(aorg(io), carbon12_element))
+            wk_a(2, io, ft, s) = wk_a(2, io, ft, s) + nm2 * ccohort%prt%GetState(aorg(io), carbon12_element) * mr
+         end do
+         if (cnp_coupled) then
+            wk_n(1, ft, s) = wk_n(1, ft, s) + nm2 * ccohort%prt%GetState(store_organ, nitrogen_element)
+            wk_n(2, ft, s) = wk_n(2, ft, s) + nm2 * &
+                 ccohort%prt%GetNutrientTarget(nitrogen_element, store_organ, stoich_growth_min)
+         end if
+         if (hlm_current_month == 7) then
+            wk_j(1, ft, s) = wk_j(1, ft, s) + ccohort%treelai * ccohort%c_area * area_inv
+            wk_j(2, ft, s) = wk_j(2, ft, s) + nm2 * leafc
+         end if
+         if (cnp_coupled) then
+            if (ccohort%cnp_limiter == 1) a(12) = a(12) + nm2 * ctot
+            if (ccohort%cnp_limiter == 2) a(13) = a(13) + nm2 * ctot
+            if (fin(ccohort%daily_n_demand) > 0.0_r8) a(15) = a(15) + nm2 * fin(ccohort%daily_n_demand)
+            a(16) = a(16) + nm2 * fin(ccohort%daily_n_gain)
+            a(17) = a(17) + nm2 * fin(ccohort%daily_c_efflux)
+         end if
+         end associate
+         ccohort => ccohort%shorter
+      end do
+      cpatch => cpatch%younger
    end do
 contains
    real(r8) function fin(x)
@@ -1658,7 +1665,7 @@ contains
          if (abs(x) < 1.0e30_r8) fin = x
       end if
    end function fin
-end subroutine mort_accumulate
+end subroutine mort_site_accumulate
 
 !-------------------------------------------------------------------------------
 ! Host settings (FATES host patch variables), called by the host before the run
