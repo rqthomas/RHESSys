@@ -25,8 +25,6 @@
 /*	ground_radiation    legacy | fates			*/
 /*	canopy_radiation_water legacy | fates (needs		*/
 /*	                    ground_radiation fates)		*/
-/*	evergreen_seasonal  <drop fraction 0-1> <drop day>	*/
-/*	                    <drop days> <flush day> <flush days>	*/
 /*								*/
 /*	PFTs are named as in fates_pftname of the FATES		*/
 /*	parameter file; an unknown name stops the run.		*/
@@ -123,7 +121,7 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 	char line[4096], *kw, *tok, *save;
 	char names[FS_MAXPFT][FS_NAMELEN];
 	int npft, seen_regen = 0, seen_dayl = 0, seen_disp = 0, seen_minn = 0, seen_l2fr = 0, seen_browse = 0, seen_supp = 0,
-	    seen_nsub = 0, seen_leb = 0, seen_grad = 0, seen_can = 0, seen_evg = 0;
+	    seen_nsub = 0, seen_leb = 0, seen_grad = 0, seen_can = 0;
 
 	strncpy(fs_file, filename, FILEPATH_LEN - 1);
 	fs_file[FILEPATH_LEN - 1] = '\0';
@@ -239,26 +237,6 @@ void read_fates_settings(struct command_line_object *cl, char *filename)
 			if ((tok != NULL) && (strcmp(tok, "fates") == 0)) cl->demog_canopy = 1;
 			else if ((tok != NULL) && (strcmp(tok, "legacy") == 0)) cl->demog_canopy = 0;
 			else fs_fatal("canopy_radiation_water must be legacy or fates", tok);
-		}
-		else if (strcmp(kw, "evergreen_seasonal") == 0) {
-			/* legacy epc.leaf_turnover, epc.day_leafoff, epc.ndays_litfall, and the
-			   spring flush (day of year, days); flush must start before the drop */
-			int k;
-			static const char *what[5] = {"evergreen_seasonal drop fraction", "evergreen_seasonal drop day",
-				"evergreen_seasonal drop days", "evergreen_seasonal flush day", "evergreen_seasonal flush days"};
-			if (seen_evg++) fs_fatal("keyword given twice", kw);
-			for (k = 0; k < 5; k++)
-				cl->demog_evg[k] = fs_number(strtok_r(NULL, " \t\r\n", &save), what[k]);
-			if ((cl->demog_evg[0] < 0.0) || (cl->demog_evg[0] >= 1.0))
-				fs_fatal("evergreen_seasonal drop fraction must be in 0 to <1", NULL);
-			for (k = 1; k < 5; k++)
-				if ((cl->demog_evg[k] < 1.0) || (cl->demog_evg[k] > 365.0) || (cl->demog_evg[k] != (double) (int) cl->demog_evg[k]))
-					fs_fatal("evergreen_seasonal days must be whole days from 1 to 365", NULL);
-			if (cl->demog_evg[3] + cl->demog_evg[4] > cl->demog_evg[1])
-				fs_fatal("evergreen_seasonal flush must end before the drop starts", NULL);
-			if (cl->demog_evg[1] + cl->demog_evg[2] > 366.0)
-				fs_fatal("evergreen_seasonal drop must end within the year", NULL);
-			cl->demog_evg_on = 1;
 		}
 		else
 			fs_fatal("unknown keyword", kw);

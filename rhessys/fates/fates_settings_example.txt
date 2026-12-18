@@ -16,4 +16,3 @@ mort_disturb        0 88,91,95,96                                         # fate
 # leaf_energy_balance on       # leaf temperature from the canopy energy balance (default off)
 # ground_radiation    fates    # shortwave at the ground from the FATES patches (default legacy)
 # canopy_radiation_water fates  # canopy shortwave absorption and interception from the FATES patches (needs ground_radiation fates)
-# evergreen_seasonal  0.4 260 30 91 30  # evergreen needles: drop fraction, drop day, drop days, flush day, flush days (legacy veg_evergreen.def)

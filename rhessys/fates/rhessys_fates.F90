@@ -44,7 +44,6 @@ module rhessys_fates
    use EDAccumulateFluxesMod, only : AccumulateFluxes_ED
    use FatesInterfaceMod,    only : UpdateFatesRMeansTStep
    use EDMainMod,            only : ed_ecosystem_dynamics
-   use PRTLossFluxesMod,     only : host_evg_seasonal
    use FatesSoilBGCFluxMod,  only : UnPackNutrientAquisitionBCs
    use ChecksBalancesMod,    only : SiteMassStock
    use PRTParametersMod,     only : prt_params
@@ -110,7 +109,6 @@ module rhessys_fates
       real(c_double) :: cz_a, cz_b, hhalf
       real(c_double) :: tmax, tmin
       real(c_double) :: ga, ldown
-      real(c_double) :: evg_elong     ! settings evergreen_seasonal (see struct veg_bc)
    end type veg_bc_t
 
    type, bind(C) :: veg_out_t
@@ -1221,11 +1219,6 @@ subroutine rhessys_veg_do(site, bc, out) bind(C, name=_VEG_DO)
       end do
       out%n_fix = out%n_fix * area_inv * 1000.0_r8               ! kgN/site/day -> gN/m2/day
    end if
-   ! settings evergreen_seasonal: today's evergreen elongation factor (FATES host patch
-   ! rhessys_host_evg_seasonal); the seasonal drop replaces continuous evergreen leaf turnover.
-   ! host_evg_seasonal is a global flag; every site writes the same value
-   fates%sites(s)%host_evg_elong = bc%evg_elong
-   if (bc%evg_elong >= 0.0_r8) host_evg_seasonal = .true.
    call ed_ecosystem_dynamics(fates%sites(s), fates%bc_in(s), fates%bc_out(s))
    if (allocated(cb_acc)) then                    ! carbon budget diagnostic (see cb_file)
       call cb_accumulate(s, hlm_current_month >= 5 .and. hlm_current_month <= 9)

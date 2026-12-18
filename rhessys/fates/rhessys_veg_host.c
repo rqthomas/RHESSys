@@ -108,8 +108,6 @@ static int		host_grad = 0;		/* settings ground_radiation fates */
 static double		gr_top = 0.0, gr_leg = 0.0, gr_fat = 0.0;	/* area x shortwave (kJ/day): above canopy, at the ground legacy / FATES */
 static long		gr_n = 0, gr_skip = 0;	/* site-days replaced / kept legacy (no valid FATES transmittance) */
 static int		host_canopy = 0;	/* settings canopy_radiation_water fates */
-static int		host_evg_on = 0;	/* settings evergreen_seasonal */
-static double		host_evg[5];		/* drop fraction, drop day, drop days, flush day, flush days */
 static double		(*site_ktop)[3] = NULL;	/* per site today: direct, diffuse light above the canopy (kJ/m2/day), valid flag */
 static double		cn_leg = 0.0, cn_fat = 0.0, cn_top = 0.0, cn_cov = 0.0, cn_area = 0.0;	/* diagnostics (area x kJ/day; area x cover) */
 static long		cn_n = 0;
@@ -790,23 +788,6 @@ static double daylength(double phi, double delta, double *H)
 	return(86400.0 * (*H) / PI);
 }
 
-/* settings evergreen_seasonal: today's elongation factor of the evergreen PFTs, as the
-   legacy evergreen phenology (epc.leaf_turnover dropped over epc.ndays_litfall days from
-   epc.day_leafoff, regrown over the flush days): 1 from the end of the flush
-   to the drop, falling linearly to 1 - drop fraction over the drop, held through winter,
-   rising linearly back to 1 over the flush. yday = day of year (1-366); < 0 = off */
-static double evg_elong(int yday)
-{
-	double	f = host_evg[0];
-	int	d0 = (int) host_evg[1], nd = (int) host_evg[2], f0 = (int) host_evg[3], nf = (int) host_evg[4];
-
-	if (!host_evg_on) return(-1.0);
-	if ((yday >= d0) && (yday < d0 + nd)) return(1.0 - f * (double) (yday - d0 + 1) / (double) nd);
-	if ((yday >= d0 + nd) || (yday < f0)) return(1.0 - f);
-	if (yday < f0 + nf) return(1.0 - f + f * (double) (yday - f0 + 1) / (double) nf);
-	return(1.0);
-}
-
 /* atmosphere/radiation part (daylight means) */
 static void atm_bc(struct basin_object *basin, struct zone_object *zone,
 		   struct patch_object *patch, struct date current_date, struct veg_bc *bc)
@@ -900,7 +881,6 @@ static void atm_bc(struct basin_object *basin, struct zone_object *zone,
 	bc[0].tmax = zone[0].metv.tmax + VH_TFRZ;
 	bc[0].tmin = zone[0].metv.tmin + VH_TFRZ;
 	bc[0].ldown = (dayl > 1.0) ? 1000.0 * zone[0].Ldown_day / dayl : 0.0;
-	bc[0].evg_elong = evg_elong((int) doy0 + 1);
 	bc[0].ga = 0.0;
 	if (host_leb) {
 		/* overstory aerodynamic conductance as canopy_stratum_daily_F computes it for the
@@ -1468,13 +1448,6 @@ void veg_host_init(struct world_object *world, struct command_line_object *comma
 		host_leb = command_line[0].demog_leb;
 		host_grad = command_line[0].demog_grad;
 		host_canopy = command_line[0].demog_canopy;
-		host_evg_on = command_line[0].demog_evg_on;
-		memcpy(host_evg, command_line[0].demog_evg, sizeof(host_evg));
-		if (host_evg_on)
-			fprintf(stderr, "FATES host: evergreen PFTs drop %.2f of their leaves over %d days from day %d and "
-				"regrow them from daily growth over %d days from day %d; continuous evergreen leaf turnover off "
-				"(settings evergreen_seasonal)\n", host_evg[0], (int) host_evg[2], (int) host_evg[1],
-				(int) host_evg[4], (int) host_evg[3]);
 		if (host_canopy)
 			fprintf(stderr, "FATES host: canopy shortwave absorption and rain/snow interception from the FATES patches: "
 				"strata absorb their PAI share of the FATES canopy absorption, rain and snow on the crown-free part "
